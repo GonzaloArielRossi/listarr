@@ -44,6 +44,8 @@ Open **RSS feeds** beside the Prowlarr button and paste each tracker's full RSS 
 
 Feed URLs are stored in `./listarr-data/rss.json` under Docker Compose. Keep this file private since the URLs can contain personal feed keys.
 
+For UNIT3D, check **UNIT3D** to paste an RSS key instead of a full link. Listarr reuses the address and feed ID from the most recently added UNIT3D feed. You can change them under the tracker summary. For the first feed, find its ID in the tracker's RSS link, immediately before the dot in `/rss/ID.KEY`. Saving a new key for the same address and feed ID updates that feed.
+
 ## Run from source
 
 With Go 1.25 or later, run `go test ./...` to test the app against simulated TMDB and Prowlarr APIs. To start it without Docker, set `TMDB_API_KEY` in your shell and run `go run .`. The default address is `127.0.0.1:8080` and the default data directory is `./data`.

@@ -149,14 +149,29 @@ func (s *rssService) snapshot() []*rssFeed {
 }
 
 type publicRSSSource struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Host string `json:"host"`
+	ID     string          `json:"id"`
+	Name   string          `json:"name"`
+	Host   string          `json:"host"`
+	Unit3D *unit3DLocation `json:"unit3d,omitempty"`
+}
+
+type unit3DLocation struct {
+	TrackerURL string `json:"tracker_url"`
+	FeedID     string `json:"feed_id"`
+}
+
+func unit3DLocationFor(u *url.URL) *unit3DLocation {
+	match := unitFeedPath.FindStringSubmatchIndex(u.Path)
+	if match == nil {
+		return nil
+	}
+	base := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path[:match[0]]}
+	return &unit3DLocation{base.String(), u.Path[match[2]:match[3]]}
 }
 
 func publicSource(source rssSource) publicRSSSource {
 	u, _ := url.Parse(source.URL)
-	return publicRSSSource{source.ID, source.Name, u.Hostname()}
+	return publicRSSSource{source.ID, source.Name, u.Hostname(), unit3DLocationFor(u)}
 }
 
 func (s *rssService) listSources(w http.ResponseWriter, _ *http.Request) {
@@ -187,29 +202,65 @@ func rssURL(raw string) *url.URL {
 	return u
 }
 
+func (s *rssService) unit3DFeed(location unit3DLocation, key string) (*url.URL, error) {
+	location.TrackerURL = strings.TrimSpace(location.TrackerURL)
+	location.FeedID = strings.TrimSpace(location.FeedID)
+	if location.TrackerURL == "" && location.FeedID == "" {
+		for _, feed := range slices.Backward(s.snapshot()) {
+			if saved := publicSource(feed.source).Unit3D; saved != nil {
+				location = *saved
+				break
+			}
+		}
+	}
+	base := rssURL(location.TrackerURL)
+	id, err := strconv.ParseUint(location.FeedID, 10, 64)
+	if base == nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" ||
+		unit3DLocationFor(base) != nil || err != nil || id == 0 || !tmdbPattern.MatchString(location.FeedID) {
+		return nil, errors.New("Enter the UNIT3D tracker address and the numeric RSS feed ID.")
+	}
+	key = strings.TrimSpace(key)
+	if !unitRSSKey.MatchString(key) {
+		return nil, errors.New("Enter a valid UNIT3D RSS key.")
+	}
+	base.Path = strings.TrimRight(base.Path, "/") + "/rss/" + location.FeedID + "." + key
+	base.RawPath = ""
+	return base, nil
+}
+
 func (s *rssService) addSource(w http.ResponseWriter, r *http.Request) {
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "Expected JSON feed settings.")
 		return
 	}
-	var input struct{ Name, URL string }
+	var input struct {
+		Name, URL string
+		Unit3D    bool `json:"unit3d"`
+		unit3DLocation
+		Key string `json:"rss_key"`
+	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	if decoder.Decode(&input) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
 		writeError(w, http.StatusBadRequest, "Enter a valid RSS link.")
 		return
 	}
 	u := rssURL(input.URL)
+	if input.Unit3D {
+		var err error
+		u, err = s.unit3DFeed(input.unit3DLocation, input.Key)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	name := strings.TrimSpace(input.Name)
 	if u == nil || len(name) > 100 {
 		writeError(w, http.StatusBadRequest, "Enter a full RSS or Atom link and a tracker name up to 100 bytes.")
 		return
 	}
 	u.Fragment = ""
-	if name == "" {
-		name = u.Hostname()
-	}
-	feed := &rssFeed{source: rssSource{rand.Text(), name, u.String()}}
+	feed := &rssFeed{source: rssSource{rand.Text(), u.Hostname(), u.String()}}
 	items, err := s.fetchFeed(r.Context(), feed.source)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "Could not read this feed. Check the RSS link and its access key.")
@@ -218,21 +269,45 @@ func (s *rssService) addSource(w http.ResponseWriter, r *http.Request) {
 	feed.items, feed.checked = items, time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, existing := range s.feeds {
+	feeds := slices.Clone(s.feeds)
+	status := http.StatusCreated
+	location := unit3DLocationFor(u)
+	for i, existing := range feeds {
 		if existing.source.URL == feed.source.URL {
+			if input.Unit3D {
+				writeJSON(w, http.StatusOK, publicSource(existing.source))
+				return
+			}
 			writeError(w, http.StatusConflict, "This feed is already configured.")
 			return
 		}
+		if input.Unit3D {
+			if saved := publicSource(existing.source).Unit3D; saved != nil && *saved == *location {
+				feed.source.ID, feed.source.Name = existing.source.ID, existing.source.Name
+				feeds[i] = feed
+				status = http.StatusOK
+				break
+			}
+		}
 	}
-	if len(s.feeds) >= maxRSSSources {
-		writeError(w, http.StatusBadRequest, "You can configure up to 12 feeds.")
-		return
+	if status == http.StatusCreated {
+		if len(feeds) >= maxRSSSources {
+			writeError(w, http.StatusBadRequest, "You can configure up to 12 feeds.")
+			return
+		}
+		feeds = append(feeds, feed)
 	}
-	if s.save(append(slices.Clone(s.feeds), feed)) != nil {
+	if name != "" {
+		feed.source.Name = name
+	}
+	for i := range feed.items {
+		feed.items[i].Tracker = feed.source.Name
+	}
+	if s.save(feeds) != nil {
 		writeError(w, http.StatusInternalServerError, "Could not save the RSS feed.")
 		return
 	}
-	writeJSON(w, http.StatusCreated, publicSource(feed.source))
+	writeJSON(w, status, publicSource(feed.source))
 }
 
 func (s *rssService) deleteSource(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +355,8 @@ type rssEntry struct {
 }
 
 var (
-	unitFeedPath     = regexp.MustCompile(`(?i)/rss/[0-9]+\.[a-z0-9_-]+/?$`)
+	unitFeedPath     = regexp.MustCompile(`(?i)/rss/([0-9]+)\.[a-z0-9_-]+/?$`)
+	unitRSSKey       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 	unitDownloadPath = regexp.MustCompile(`(?i)/(?:torrent|torrents)/download/([0-9]+)(?:\.[a-z0-9_-]+)?/?$`)
 	unitPostPath     = regexp.MustCompile(`(?i)/(?:torrent|torrents)/[0-9]+/?$`)
 	rssTMDB          = regexp.MustCompile(`(?i)themoviedb\.org/(movie|tv)/([0-9]+)`)

@@ -335,3 +335,8 @@ dialog::backdrop { background: #000a; }
 .rss-sources li div { min-width: 0; overflow-wrap: anywhere; }
 .rss-sources li .button { flex: none; }
 #rss-status:empty { display: none; }
+.prowlarr-form .rss-mode { display: flex; align-items: center; gap: .45rem; }
+.prowlarr-form .rss-mode input { width: 1rem; min-height: 0; margin: 0; accent-color: var(--accent); }
+#rss-unit-fields { display: grid; gap: .65rem; }
+.rss-unit-location summary { cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
+.rss-unit-location label { margin-top: .45rem; }

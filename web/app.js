@@ -713,6 +713,7 @@ let releaseKind = "";
 let releaseCount = releasePageSize;
 let rssSourcesRequest;
 let changingRSS = false;
+let savedUnitLocation;
 
 const releaseObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
@@ -810,6 +811,10 @@ async function loadRSSSources() {
   try {
     const sources = await api("/api/rss/sources", { signal: request.signal });
     if (request.signal.aborted) return;
+    savedUnitLocation = sources.findLast(source => source.unit3d)?.unit3d;
+    if (byId("rss-unit3d").checked && !byId("rss-unit-tracker").value && !byId("rss-unit-id").value) {
+      updateRSSMode();
+    }
     const list = byId("rss-sources");
     list.replaceChildren();
     for (const source of sources) {
@@ -831,10 +836,36 @@ async function loadRSSSources() {
 
 function openRSSSettings() {
   byId("rss-source-form").reset();
+  updateRSSMode();
   byId("rss-status").textContent = "";
   displayNotice(byId("rss-error"));
   loadRSSSources();
   rssDialog.showModal();
+}
+
+function updateRSSMode() {
+  const unit = byId("rss-unit3d").checked;
+  const url = byId("rss-url");
+  url.disabled = unit;
+  url.required = !unit;
+  byId("rss-link-field").hidden = unit;
+  byId("rss-unit-fields").hidden = !unit;
+  const tracker = byId("rss-unit-tracker");
+  const id = byId("rss-unit-id");
+  const key = byId("rss-unit-key");
+  for (const field of [tracker, id, key]) {
+    field.disabled = !unit;
+    field.required = unit;
+  }
+  if (!unit) return;
+  if (!tracker.value && !id.value && savedUnitLocation) {
+    tracker.value = savedUnitLocation.tracker_url;
+    id.value = savedUnitLocation.feed_id;
+  }
+  const address = URL.parse(tracker.value);
+  const known = address && /^[0-9]+$/.test(id.value);
+  byId("rss-unit-location").open = !known;
+  byId("rss-unit-summary").textContent = known ? address.host + " · Feed " + id.value : "Tracker address and feed ID";
 }
 
 async function removeRSSSource(source) {
@@ -859,17 +890,26 @@ byId("rss-source-form").addEventListener("submit", async (event) => {
   changingRSS = true;
   const button = byId("add-rss-source");
   const status = byId("rss-status");
+  const unit = byId("rss-unit3d").checked;
+  const name = byId("rss-name").value.trim();
+  const payload = unit ? {
+    name, unit3d: true, tracker_url: byId("rss-unit-tracker").value.trim(),
+    feed_id: byId("rss-unit-id").value.trim(), rss_key: byId("rss-unit-key").value.trim(),
+  } : { name, url: byId("rss-url").value.trim() };
   button.disabled = true;
   status.textContent = "Checking feed…";
   displayNotice(byId("rss-error"));
   try {
-    await api("/api/rss/sources", {
+    const source = await api("/api/rss/sources", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: byId("rss-name").value.trim(), url: byId("rss-url").value.trim() }),
+      body: JSON.stringify(payload),
     });
     event.target.reset();
-    status.textContent = "Feed added.";
+    if (source.unit3d) savedUnitLocation = source.unit3d;
+    byId("rss-unit3d").checked = unit;
+    updateRSSMode();
+    status.textContent = "Feed saved.";
     if (rssDialog.open) loadRSSSources();
     loadReleases();
   } catch (error) {
@@ -883,8 +923,13 @@ byId("rss-source-form").addEventListener("submit", async (event) => {
 
 byId("open-rss").addEventListener("click", openRSSSettings);
 byId("empty-rss").addEventListener("click", openRSSSettings);
+byId("rss-unit3d").addEventListener("change", updateRSSMode);
+byId("rss-source-form").addEventListener("invalid", (event) => {
+  if (byId("rss-unit-location").contains(event.target)) byId("rss-unit-location").open = true;
+}, true);
 rssDialog.addEventListener("close", () => {
   byId("rss-url").value = "";
+  byId("rss-unit-key").value = "";
   rssSourcesRequest?.abort();
 });
 

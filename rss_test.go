@@ -117,3 +117,57 @@ func TestRSSAggregation(t *testing.T) {
 	call("DELETE", "/api/rss/sources/"+data.Sources[0].ID, "", http.StatusNoContent)
 	call("GET", "/api/releases/"+movie.ID+"/poster", "", http.StatusNotFound)
 }
+
+func TestUNIT3DKeySetup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rss.json")
+	service, err := openRSS(path, tmdb{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := prowlarrTestTransport(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		switch r.URL.String() {
+		case "https://unit.example/tracker/rss/1.private-rss-key", "https://unit.example/tracker/rss/1.rotated-rss-key":
+			fmt.Fprint(rec, unitRSSFixture)
+		default:
+			rec.WriteHeader(http.StatusUnauthorized)
+		}
+		return rec.Result(), nil
+	})
+	service.client.Transport = client
+	post := func(body string, want int) publicRSSSource {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/rss/sources", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		(app{rss: service}).handler().ServeHTTP(rec, req)
+		if rec.Code != want || strings.Contains(rec.Body.String(), "-rss-key") {
+			t.Fatalf("unexpected key setup response %d: %s", rec.Code, rec.Body.String())
+		}
+		var result publicRSSSource
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	post(`{"unit3d":true,"rss_key":"private-rss-key"}`, http.StatusBadRequest)
+	saved := post(`{"name":"Unit","unit3d":true,"tracker_url":"https://unit.example/tracker/","feed_id":"1","rss_key":"private-rss-key"}`, http.StatusCreated)
+	if saved.Unit3D == nil || saved.Unit3D.TrackerURL != "https://unit.example/tracker" || saved.Unit3D.FeedID != "1" {
+		t.Fatalf("unexpected saved UNIT3D location: %+v", saved.Unit3D)
+	}
+	service, err = openRSS(path, tmdb{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.client.Transport = client
+	post(`{"unit3d":true,"rss_key":"rejected-rss-key"}`, http.StatusBadGateway)
+	if service.snapshot()[0].source.URL != "https://unit.example/tracker/rss/1.private-rss-key" {
+		t.Fatal("an invalid key changed the saved feed")
+	}
+	rotated := post(`{"unit3d":true,"rss_key":"rotated-rss-key"}`, http.StatusOK)
+	if rotated.ID != saved.ID || rotated.Name != "Unit" || len(service.snapshot()) != 1 ||
+		service.snapshot()[0].source.URL != "https://unit.example/tracker/rss/1.rotated-rss-key" {
+		t.Fatal("a key-only update must replace the existing feed and preserve its identity")
+	}
+}
