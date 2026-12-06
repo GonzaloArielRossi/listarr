@@ -702,10 +702,18 @@ async function copyDetail(button, label, value) {
 const releasesView = byId("releases-view");
 const rssDialog = byId("rss-settings");
 const releaseTracker = byId("release-tracker");
+const releaseSince = byId("release-since");
+const clearReleaseSince = byId("clear-release-since");
+const titleReleaseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const localDate = () => new Date().toLocaleDateString("sv-SE");
+releaseSince.max = localDate();
 const releaseKindButtons = [...document.querySelectorAll("[data-release-kind]")];
 const releasePageSize = 36;
 const releaseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const releasePosterRequests = new Map();
+const releaseMetadataRequests = new Map();
+const releaseMetadata = new Map();
+let releaseDateCheck;
+let checkingReleaseDates = false;
 let releasesData;
 let releasesRequest;
 let releasesTimer;
@@ -713,31 +721,60 @@ let releaseKind = "";
 let releaseCount = releasePageSize;
 let rssSourcesRequest;
 let changingRSS = false;
-let savedUnitLocation;
+
+function readReleaseMetadata(id) {
+  if (releaseMetadata.has(id)) return Promise.resolve(releaseMetadata.get(id));
+  if (!releaseMetadataRequests.has(id)) {
+    const request = api("/api/releases/" + id + "/poster").then(metadata => {
+      releaseMetadata.set(id, metadata);
+      return metadata;
+    }).catch(() => null).finally(() => releaseMetadataRequests.delete(id));
+    releaseMetadataRequests.set(id, request);
+  }
+  return releaseMetadataRequests.get(id);
+}
 
 const releaseObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting || !entry.target.isConnected) continue;
     const card = entry.target;
     releaseObserver.unobserve(card);
-    const id = card.dataset.releaseId;
-    if (!releasePosterRequests.has(id)) {
-      releasePosterRequests.set(id, api("/api/releases/" + id + "/poster").catch(() => {
-        releasePosterRequests.delete(id);
-        return {};
-      }));
-    }
-    releasePosterRequests.get(id).then(({ poster_path }) => {
-      const image = tmdbImage(poster_path, "w342");
+    readReleaseMetadata(card.dataset.releaseId).then(metadata => {
+      const image = tmdbImage(metadata?.poster_path, "w342");
       if (image && card.isConnected) card.querySelector(".poster").append(image);
     });
   }
 }, { rootMargin: "200px" });
 
+function releaseCandidates() {
+  const tracker = releaseTracker.value;
+  return (releasesData?.items || []).filter(item => (!releaseKind || item.kind === releaseKind) && (!tracker || item.tracker === tracker));
+}
+
+async function applyReleaseFilters() {
+  const check = {};
+  releaseDateCheck = check;
+  clearReleaseSince.hidden = !releaseSince.value;
+  const unknown = releaseSince.value ? releaseCandidates().filter(item => !releaseMetadata.has(item.id)) : [];
+  checkingReleaseDates = unknown.length > 0;
+  renderReleases();
+
+  // Check the filtered feed in small batches, including entries below the grid.
+  for (let i = 0; i < unknown.length; i += 6) {
+    await Promise.all(unknown.slice(i, i + 6).map(item => readReleaseMetadata(item.id)));
+    if (releaseDateCheck !== check) return;
+    if ((i + 6) % 18 === 0) renderReleases();
+  }
+  checkingReleaseDates = false;
+  if (unknown.length) renderReleases();
+}
+
 function releaseCard(item) {
   const row = element("li", "card");
   const cover = element("div", "card-cover");
-  cover.append(poster(item, "w342"));
+  const metadata = releaseMetadata.get(item.id);
+  const posterPath = item.poster_path || metadata?.poster_path;
+  cover.append(poster({ poster_path: posterPath }, "w342"));
   const body = element("div", "card-body");
   const heading = element("h3", "", item.title);
   heading.title = item.title;
@@ -745,8 +782,13 @@ function releaseCard(item) {
   const tracker = element("p", "", item.tracker);
   tracker.title = item.tracker;
   const date = new Date(item.published);
-  const dateLabel = date.getFullYear() > 1 ? releaseDate.format(date) : "";
-  info.append(tracker, element("p", "", [item.kind === "movie" ? "Film" : item.kind === "tv" ? "Show" : item.category, dateLabel].filter(Boolean).join(" · ")));
+  const catalogDate = metadata?.release_date;
+  const dateLabel = releaseSince.value && catalogDate
+    ? (item.kind === "tv" ? "First aired " : "Released ") + titleReleaseDate.format(new Date(catalogDate))
+    : date.getFullYear() > 1 ? releaseDate.format(date) : "";
+  const details = element("p", "", [item.kind === "movie" ? "Film" : item.kind === "tv" ? "Show" : item.category, dateLabel].filter(Boolean).join(" · "));
+  details.title = details.textContent;
+  info.append(tracker, details);
   body.append(heading, info);
   const link = element("a", "card-action");
   link.href = item.url;
@@ -754,8 +796,9 @@ function releaseCard(item) {
   link.rel = "noopener noreferrer";
   link.title = item.title;
   link.setAttribute("aria-label", item.title + " on " + item.tracker);
+  link.dataset.releaseId = item.id;
   row.append(cover, body, link);
-  if (!item.poster_path) {
+  if (!posterPath && !metadata) {
     row.dataset.releaseId = item.id;
     releaseObserver.observe(row);
   }
@@ -764,17 +807,29 @@ function releaseCard(item) {
 
 function renderReleases() {
   if (!releasesData) return;
-  const { items, sources } = releasesData;
-  const tracker = releaseTracker.value;
-  const matches = items.filter(item => (!releaseKind || item.kind === releaseKind) && (!tracker || item.tracker === tracker));
+  const { sources } = releasesData;
+  const since = releaseSince.value;
+  const today = localDate();
+  const candidates = releaseCandidates();
+  const matches = since ? candidates.filter(item => {
+    const date = releaseMetadata.get(item.id)?.release_date;
+    return date && date >= since && date <= today;
+  }) : candidates;
   const cards = byId("release-cards");
+  const focused = cards.contains(document.activeElement) ? document.activeElement.dataset.releaseId : undefined;
   releaseObserver.disconnect();
   cards.replaceChildren(...matches.slice(0, releaseCount).map(releaseCard));
+  if (focused) cards.querySelector('[data-release-id="' + focused + '"].card-action')?.focus({ preventScroll: true });
   byId("more-releases").hidden = matches.length <= releaseCount;
   byId("empty-rss").hidden = sources.length > 0;
   const status = byId("releases-status");
   if (!sources.length) status.textContent = "Add an RSS feed to see the latest releases.";
-  else if (!matches.length) status.textContent = tracker || releaseKind ? "No releases match these filters." : "No releases in your feeds yet.";
+  else if (checkingReleaseDates) status.textContent = matches.length + " found · Checking release dates…";
+  else if (since) {
+    const unknown = candidates.filter(item => !releaseMetadata.get(item.id)?.release_date).length;
+    const count = matches.length ? matches.length + (matches.length === 1 ? " release" : " releases") : "No releases match these filters.";
+    status.textContent = unknown ? count + " · " + unknown + " without a verified date" : count;
+  } else if (!matches.length) status.textContent = releaseTracker.value || releaseKind ? "No releases match these filters." : "No releases in your feeds yet.";
   else status.textContent = matches.length + (matches.length === 1 ? " release" : " releases");
 }
 
@@ -789,14 +844,20 @@ async function loadReleases() {
     if (request.signal.aborted) return;
     const notice = data.failed.length ? "Could not refresh " + data.failed.join(", ") + "." : "";
     displayNotice(byId("releases-error"), notice);
-    if (JSON.stringify(releasesData) === JSON.stringify(data)) return;
+    if (JSON.stringify(releasesData) === JSON.stringify(data)) {
+      if (releaseSince.value && !checkingReleaseDates) applyReleaseFilters();
+      return;
+    }
     releasesData = data;
     const tracker = releaseTracker.value;
     const trackers = [...new Set(data.sources.map(source => source.name))].sort((a, b) => a.localeCompare(b));
     releaseTracker.replaceChildren(new Option("All trackers", ""), ...trackers.map(name => new Option(name, name)));
     if (trackers.includes(tracker)) releaseTracker.value = tracker;
-    if (releasePosterRequests.size > 1800) releasePosterRequests.clear();
-    renderReleases();
+    const active = new Set(data.items.map(item => item.id));
+    for (const id of releaseMetadata.keys()) {
+      if (!active.has(id)) releaseMetadata.delete(id);
+    }
+    applyReleaseFilters();
   } catch (error) {
     if (request.signal.aborted) return;
     if (!releasesData) byId("releases-status").textContent = "";
@@ -811,10 +872,6 @@ async function loadRSSSources() {
   try {
     const sources = await api("/api/rss/sources", { signal: request.signal });
     if (request.signal.aborted) return;
-    savedUnitLocation = sources.findLast(source => source.unit3d)?.unit3d;
-    if (byId("rss-unit3d").checked && !byId("rss-unit-tracker").value && !byId("rss-unit-id").value) {
-      updateRSSMode();
-    }
     const list = byId("rss-sources");
     list.replaceChildren();
     for (const source of sources) {
@@ -836,36 +893,10 @@ async function loadRSSSources() {
 
 function openRSSSettings() {
   byId("rss-source-form").reset();
-  updateRSSMode();
   byId("rss-status").textContent = "";
   displayNotice(byId("rss-error"));
   loadRSSSources();
   rssDialog.showModal();
-}
-
-function updateRSSMode() {
-  const unit = byId("rss-unit3d").checked;
-  const url = byId("rss-url");
-  url.disabled = unit;
-  url.required = !unit;
-  byId("rss-link-field").hidden = unit;
-  byId("rss-unit-fields").hidden = !unit;
-  const tracker = byId("rss-unit-tracker");
-  const id = byId("rss-unit-id");
-  const key = byId("rss-unit-key");
-  for (const field of [tracker, id, key]) {
-    field.disabled = !unit;
-    field.required = unit;
-  }
-  if (!unit) return;
-  if (!tracker.value && !id.value && savedUnitLocation) {
-    tracker.value = savedUnitLocation.tracker_url;
-    id.value = savedUnitLocation.feed_id;
-  }
-  const address = URL.parse(tracker.value);
-  const known = address && /^[0-9]+$/.test(id.value);
-  byId("rss-unit-location").open = !known;
-  byId("rss-unit-summary").textContent = known ? address.host + " · Feed " + id.value : "Tracker address and feed ID";
 }
 
 async function removeRSSSource(source) {
@@ -890,26 +921,17 @@ byId("rss-source-form").addEventListener("submit", async (event) => {
   changingRSS = true;
   const button = byId("add-rss-source");
   const status = byId("rss-status");
-  const unit = byId("rss-unit3d").checked;
-  const name = byId("rss-name").value.trim();
-  const payload = unit ? {
-    name, unit3d: true, tracker_url: byId("rss-unit-tracker").value.trim(),
-    feed_id: byId("rss-unit-id").value.trim(), rss_key: byId("rss-unit-key").value.trim(),
-  } : { name, url: byId("rss-url").value.trim() };
   button.disabled = true;
   status.textContent = "Checking feed…";
   displayNotice(byId("rss-error"));
   try {
-    const source = await api("/api/rss/sources", {
+    await api("/api/rss/sources", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ name: byId("rss-name").value.trim(), url: byId("rss-url").value.trim() }),
     });
     event.target.reset();
-    if (source.unit3d) savedUnitLocation = source.unit3d;
-    byId("rss-unit3d").checked = unit;
-    updateRSSMode();
-    status.textContent = "Feed saved.";
+    status.textContent = "Feed added.";
     if (rssDialog.open) loadRSSSources();
     loadReleases();
   } catch (error) {
@@ -923,19 +945,14 @@ byId("rss-source-form").addEventListener("submit", async (event) => {
 
 byId("open-rss").addEventListener("click", openRSSSettings);
 byId("empty-rss").addEventListener("click", openRSSSettings);
-byId("rss-unit3d").addEventListener("change", updateRSSMode);
-byId("rss-source-form").addEventListener("invalid", (event) => {
-  if (byId("rss-unit-location").contains(event.target)) byId("rss-unit-location").open = true;
-}, true);
 rssDialog.addEventListener("close", () => {
   byId("rss-url").value = "";
-  byId("rss-unit-key").value = "";
   rssSourcesRequest?.abort();
 });
 
 function setReleaseFilters() {
   releaseCount = releasePageSize;
-  renderReleases();
+  applyReleaseFilters();
 }
 
 for (const button of releaseKindButtons) {
@@ -946,6 +963,12 @@ for (const button of releaseKindButtons) {
   });
 }
 releaseTracker.addEventListener("change", setReleaseFilters);
+releaseSince.addEventListener("change", setReleaseFilters);
+clearReleaseSince.addEventListener("click", () => {
+  releaseSince.value = "";
+  setReleaseFilters();
+  releaseSince.focus();
+});
 byId("more-releases").addEventListener("click", () => {
   const oldCount = releaseCount;
   releaseCount += releasePageSize;
@@ -993,6 +1016,8 @@ async function showCurrentPage(focus = false) {
     return;
   }
   releasesRequest?.abort();
+  releaseDateCheck = undefined;
+  checkingReleaseDates = false;
   if (!isTitle) {
     document.title = "Listarr";
     if (focus) {

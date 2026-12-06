@@ -56,19 +56,24 @@ type rssFeed struct {
 	items   []rssRelease
 }
 
-type rssPoster struct {
-	path    string
-	expires time.Time
+type rssTitleMetadata struct {
+	PosterPath  string `json:"poster_path"`
+	ReleaseDate string `json:"release_date"`
+}
+
+type cachedRSSTitle struct {
+	metadata rssTitleMetadata
+	expires  time.Time
 }
 
 type rssService struct {
-	mu          sync.Mutex
-	path        string
-	feeds       []*rssFeed
-	client      *http.Client
-	tmdb        tmdb
-	posters     map[string]rssPoster
-	posterSlots chan struct{}
+	mu            sync.Mutex
+	path          string
+	feeds         []*rssFeed
+	client        *http.Client
+	tmdb          tmdb
+	titles        map[string]cachedRSSTitle
+	metadataSlots chan struct{}
 }
 
 func openRSS(path string, catalog tmdb) (*rssService, error) {
@@ -86,7 +91,7 @@ func openRSS(path string, catalog tmdb) (*rssService, error) {
 				return nil
 			},
 		},
-		posters: make(map[string]rssPoster), posterSlots: make(chan struct{}, 6),
+		titles: make(map[string]cachedRSSTitle), metadataSlots: make(chan struct{}, 6),
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -149,29 +154,14 @@ func (s *rssService) snapshot() []*rssFeed {
 }
 
 type publicRSSSource struct {
-	ID     string          `json:"id"`
-	Name   string          `json:"name"`
-	Host   string          `json:"host"`
-	Unit3D *unit3DLocation `json:"unit3d,omitempty"`
-}
-
-type unit3DLocation struct {
-	TrackerURL string `json:"tracker_url"`
-	FeedID     string `json:"feed_id"`
-}
-
-func unit3DLocationFor(u *url.URL) *unit3DLocation {
-	match := unitFeedPath.FindStringSubmatchIndex(u.Path)
-	if match == nil {
-		return nil
-	}
-	base := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path[:match[0]]}
-	return &unit3DLocation{base.String(), u.Path[match[2]:match[3]]}
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Host string `json:"host"`
 }
 
 func publicSource(source rssSource) publicRSSSource {
 	u, _ := url.Parse(source.URL)
-	return publicRSSSource{source.ID, source.Name, u.Hostname(), unit3DLocationFor(u)}
+	return publicRSSSource{source.ID, source.Name, u.Hostname()}
 }
 
 func (s *rssService) listSources(w http.ResponseWriter, _ *http.Request) {
@@ -202,65 +192,29 @@ func rssURL(raw string) *url.URL {
 	return u
 }
 
-func (s *rssService) unit3DFeed(location unit3DLocation, key string) (*url.URL, error) {
-	location.TrackerURL = strings.TrimSpace(location.TrackerURL)
-	location.FeedID = strings.TrimSpace(location.FeedID)
-	if location.TrackerURL == "" && location.FeedID == "" {
-		for _, feed := range slices.Backward(s.snapshot()) {
-			if saved := publicSource(feed.source).Unit3D; saved != nil {
-				location = *saved
-				break
-			}
-		}
-	}
-	base := rssURL(location.TrackerURL)
-	id, err := strconv.ParseUint(location.FeedID, 10, 64)
-	if base == nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" ||
-		unit3DLocationFor(base) != nil || err != nil || id == 0 || !tmdbPattern.MatchString(location.FeedID) {
-		return nil, errors.New("Enter the UNIT3D tracker address and the numeric RSS feed ID.")
-	}
-	key = strings.TrimSpace(key)
-	if !unitRSSKey.MatchString(key) {
-		return nil, errors.New("Enter a valid UNIT3D RSS key.")
-	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/rss/" + location.FeedID + "." + key
-	base.RawPath = ""
-	return base, nil
-}
-
 func (s *rssService) addSource(w http.ResponseWriter, r *http.Request) {
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "Expected JSON feed settings.")
 		return
 	}
-	var input struct {
-		Name, URL string
-		Unit3D    bool `json:"unit3d"`
-		unit3DLocation
-		Key string `json:"rss_key"`
-	}
+	var input struct{ Name, URL string }
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	if decoder.Decode(&input) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
 		writeError(w, http.StatusBadRequest, "Enter a valid RSS link.")
 		return
 	}
 	u := rssURL(input.URL)
-	if input.Unit3D {
-		var err error
-		u, err = s.unit3DFeed(input.unit3DLocation, input.Key)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
 	name := strings.TrimSpace(input.Name)
 	if u == nil || len(name) > 100 {
 		writeError(w, http.StatusBadRequest, "Enter a full RSS or Atom link and a tracker name up to 100 bytes.")
 		return
 	}
 	u.Fragment = ""
-	feed := &rssFeed{source: rssSource{rand.Text(), u.Hostname(), u.String()}}
+	if name == "" {
+		name = u.Hostname()
+	}
+	feed := &rssFeed{source: rssSource{rand.Text(), name, u.String()}}
 	items, err := s.fetchFeed(r.Context(), feed.source)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "Could not read this feed. Check the RSS link and its access key.")
@@ -269,45 +223,21 @@ func (s *rssService) addSource(w http.ResponseWriter, r *http.Request) {
 	feed.items, feed.checked = items, time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	feeds := slices.Clone(s.feeds)
-	status := http.StatusCreated
-	location := unit3DLocationFor(u)
-	for i, existing := range feeds {
+	for _, existing := range s.feeds {
 		if existing.source.URL == feed.source.URL {
-			if input.Unit3D {
-				writeJSON(w, http.StatusOK, publicSource(existing.source))
-				return
-			}
 			writeError(w, http.StatusConflict, "This feed is already configured.")
 			return
 		}
-		if input.Unit3D {
-			if saved := publicSource(existing.source).Unit3D; saved != nil && *saved == *location {
-				feed.source.ID, feed.source.Name = existing.source.ID, existing.source.Name
-				feeds[i] = feed
-				status = http.StatusOK
-				break
-			}
-		}
 	}
-	if status == http.StatusCreated {
-		if len(feeds) >= maxRSSSources {
-			writeError(w, http.StatusBadRequest, "You can configure up to 12 feeds.")
-			return
-		}
-		feeds = append(feeds, feed)
+	if len(s.feeds) >= maxRSSSources {
+		writeError(w, http.StatusBadRequest, "You can configure up to 12 feeds.")
+		return
 	}
-	if name != "" {
-		feed.source.Name = name
-	}
-	for i := range feed.items {
-		feed.items[i].Tracker = feed.source.Name
-	}
-	if s.save(feeds) != nil {
+	if s.save(append(slices.Clone(s.feeds), feed)) != nil {
 		writeError(w, http.StatusInternalServerError, "Could not save the RSS feed.")
 		return
 	}
-	writeJSON(w, status, publicSource(feed.source))
+	writeJSON(w, http.StatusCreated, publicSource(feed.source))
 }
 
 func (s *rssService) deleteSource(w http.ResponseWriter, r *http.Request) {
@@ -355,8 +285,7 @@ type rssEntry struct {
 }
 
 var (
-	unitFeedPath     = regexp.MustCompile(`(?i)/rss/([0-9]+)\.[a-z0-9_-]+/?$`)
-	unitRSSKey       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+	unitFeedPath     = regexp.MustCompile(`(?i)/rss/[0-9]+\.[a-z0-9_-]+/?$`)
 	unitDownloadPath = regexp.MustCompile(`(?i)/(?:torrent|torrents)/download/([0-9]+)(?:\.[a-z0-9_-]+)?/?$`)
 	unitPostPath     = regexp.MustCompile(`(?i)/(?:torrent|torrents)/[0-9]+/?$`)
 	rssTMDB          = regexp.MustCompile(`(?i)themoviedb\.org/(movie|tv)/([0-9]+)`)
@@ -667,66 +596,80 @@ func (s *rssService) poster(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "This release is no longer in the feed.")
 		return
 	}
-	if item.Poster != "" || s.tmdb.apiKey == "" {
-		writeJSON(w, http.StatusOK, map[string]string{"poster_path": item.Poster})
+	if s.tmdb.apiKey == "" {
+		writeJSON(w, http.StatusOK, rssTitleMetadata{PosterPath: item.Poster})
 		return
 	}
 	cacheKey := item.ID
 	if item.tmdbID > 0 && validKind(item.Kind) {
 		cacheKey = item.Kind + "/" + strconv.Itoa(item.tmdbID)
 	} else if item.imdbID != "" {
-		cacheKey = item.imdbID
+		cacheKey = item.Kind + "/" + item.imdbID
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	select {
-	case s.posterSlots <- struct{}{}:
-		defer func() { <-s.posterSlots }()
+	case s.metadataSlots <- struct{}{}:
+		defer func() { <-s.metadataSlots }()
 	case <-ctx.Done():
-		writeError(w, http.StatusServiceUnavailable, "Poster lookup is busy.")
+		writeError(w, http.StatusServiceUnavailable, "Title lookup is busy.")
 		return
 	}
 	s.mu.Lock()
-	cached := s.posters[cacheKey]
+	cached := s.titles[cacheKey]
 	s.mu.Unlock()
-	if time.Now().Before(cached.expires) {
-		writeJSON(w, http.StatusOK, map[string]string{"poster_path": cached.path})
-		return
+	metadata := cached.metadata
+	if !time.Now().Before(cached.expires) {
+		var err error
+		metadata, err = s.lookupReleaseTitle(ctx, item)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "Title lookups are temporarily unavailable.")
+			return
+		}
+		s.mu.Lock()
+		if len(s.titles) >= 3000 {
+			clear(s.titles)
+		}
+		s.titles[cacheKey] = cachedRSSTitle{metadata, time.Now().Add(24 * time.Hour)}
+		s.mu.Unlock()
 	}
-	path, err := s.lookupPoster(ctx, item)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "Poster lookups are temporarily unavailable.")
-		return
+	if item.Poster != "" {
+		metadata.PosterPath = item.Poster
 	}
-	s.mu.Lock()
-	if len(s.posters) >= 3000 {
-		clear(s.posters)
-	}
-	s.posters[cacheKey] = rssPoster{path, time.Now().Add(24 * time.Hour)}
-	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]string{"poster_path": path})
+	writeJSON(w, http.StatusOK, metadata)
 }
 
-func (s *rssService) lookupPoster(ctx context.Context, item rssRelease) (string, error) {
+func releaseTitleMetadata(item title) rssTitleMetadata {
+	date := item.Date
+	if parsed, err := time.Parse(time.DateOnly, date); err != nil || parsed.IsZero() {
+		date = ""
+	}
+	return rssTitleMetadata{item.PosterPath, date}
+}
+
+func (s *rssService) lookupReleaseTitle(ctx context.Context, item rssRelease) (rssTitleMetadata, error) {
 	if item.tmdbID > 0 && validKind(item.Kind) {
-		var found remoteTitle
-		err := s.tmdb.fetch(ctx, "/"+item.Kind+"/"+strconv.Itoa(item.tmdbID), nil, &found)
+		found, err := s.tmdb.details(ctx, item.Kind, item.tmdbID)
 		if err != nil && !errors.Is(err, upstreamStatus(http.StatusNotFound)) {
-			return "", err
+			return rssTitleMetadata{}, err
 		}
-		if found.PosterPath != "" {
-			return found.PosterPath, nil
+		if err == nil {
+			return releaseTitleMetadata(found), nil
 		}
 	}
 	if item.imdbID != "" {
 		found, err := s.tmdb.search(ctx, item.imdbID, 1)
 		if err != nil {
-			return "", err
+			return rssTitleMetadata{}, err
 		}
+		var candidates []title
 		for _, title := range found.Titles {
-			if title.PosterPath != "" && (item.Kind == "" || title.Kind == item.Kind) {
-				return title.PosterPath, nil
+			if item.Kind == "" || title.Kind == item.Kind {
+				candidates = append(candidates, title)
 			}
+		}
+		if len(candidates) == 1 {
+			return releaseTitleMetadata(candidates[0]), nil
 		}
 	}
 	name := item.Title
@@ -743,23 +686,23 @@ func (s *rssService) lookupPoster(ctx context.Context, item rssRelease) (string,
 	}
 	name = normalize(name)
 	if name == "" {
-		return "", nil
+		return rssTitleMetadata{}, nil
 	}
 	found, err := s.tmdb.search(ctx, "title:"+name, 1)
 	if err != nil {
-		return "", err
+		return rssTitleMetadata{}, err
 	}
-	path := ""
+	var match title
 	for _, title := range found.Titles {
-		if title.PosterPath == "" || (item.Kind != "" && title.Kind != item.Kind) ||
+		if (item.Kind != "" && title.Kind != item.Kind) ||
 			(year != "" && !strings.HasPrefix(title.Date, year+"-")) ||
 			(name != normalize(title.Name) && name != normalize(title.OriginalName)) {
 			continue
 		}
-		if path != "" && path != title.PosterPath {
-			return "", nil
+		if match.ID != 0 && (match.ID != title.ID || match.Kind != title.Kind) {
+			return rssTitleMetadata{}, nil
 		}
-		path = title.PosterPath
+		match = title
 	}
-	return path, nil
+	return releaseTitleMetadata(match), nil
 }

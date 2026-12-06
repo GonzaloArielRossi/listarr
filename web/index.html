@@ -90,6 +90,8 @@
             <select id="release-tracker"><option value="">All trackers</option></select>
             <svg class="icon select-icon" aria-hidden="true"><use href="/icons.svg#caret-down"></use></svg>
           </label>
+          <label class="release-since">Released since <input id="release-since" type="date"></label>
+          <button class="button secondary" id="clear-release-since" type="button" hidden>Clear date</button>
         </div>
       </div>
       <p class="lookup-status" id="releases-status" role="status"></p>
@@ -225,24 +227,9 @@
       <label>Tracker name (optional)
         <input id="rss-name" maxlength="100" autocomplete="off" placeholder="Uses the feed’s hostname" autofocus>
       </label>
-      <label class="rss-mode"><input id="rss-unit3d" type="checkbox"> UNIT3D</label>
-      <label id="rss-link-field">RSS or Atom link
+      <label>RSS or Atom link
         <input id="rss-url" type="password" inputmode="url" maxlength="4096" autocomplete="off" spellcheck="false" required>
       </label>
-      <div id="rss-unit-fields" hidden>
-        <details id="rss-unit-location" class="rss-unit-location">
-          <summary id="rss-unit-summary">Tracker address and feed ID</summary>
-          <label>Tracker address
-            <input id="rss-unit-tracker" type="url" placeholder="https://tracker.example" maxlength="4096" autocomplete="off" disabled>
-          </label>
-          <label>Feed ID
-            <input id="rss-unit-id" inputmode="numeric" pattern="[0-9]+" maxlength="20" placeholder="The number before the key in the feed link" disabled>
-          </label>
-        </details>
-        <label>RSS key
-          <input id="rss-unit-key" type="password" maxlength="256" autocomplete="off" spellcheck="false" disabled>
-        </label>
-      </div>
       <p class="lookup-status" id="rss-status" role="status"></p>
       <p id="rss-error" class="notice" role="alert" hidden></p>
       <button class="button primary" id="add-rss-source" type="submit">Add feed</button>

@@ -40,11 +40,9 @@ Open any saved title and select **Search Prowlarr**. The dialog starts with a se
 
 ## Releases
 
-Open **RSS feeds** beside the Prowlarr button and paste each tracker's full RSS or Atom link, including any key it already contains. Give feeds from the same tracker the same name to filter them together. Choose **Releases** to browse the combined feed and filter by films, shows, or tracker. Listarr checks for newer entries every five minutes while the tab is open. Cards link to tracker posts in a new tab and use TMDB artwork where the feed or catalog can identify the title.
+Open **RSS feeds** beside the Prowlarr button and paste each tracker's full RSS or Atom link, including any key it already contains. Give feeds from the same tracker the same name to filter them together. Choose **Releases** to browse the combined feed and filter by films, shows, or tracker. **Released since** filters by the film’s release date or the show’s first air date in TMDB. Future dates and titles without a verified date are excluded while the date filter is active. Listarr checks for newer entries every five minutes while the tab is open. Cards link to tracker posts in a new tab and use TMDB artwork where the feed or catalog can identify the title.
 
 Feed URLs are stored in `./listarr-data/rss.json` under Docker Compose. Keep this file private since the URLs can contain personal feed keys.
-
-For UNIT3D, check **UNIT3D** to paste an RSS key instead of a full link. Listarr reuses the address and feed ID from the most recently added UNIT3D feed. You can change them under the tracker summary. For the first feed, find its ID in the tracker's RSS link, immediately before the dot in `/rss/ID.KEY`. Saving a new key for the same address and feed ID updates that feed.
 
 ## Run from source
 
