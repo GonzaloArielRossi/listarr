@@ -315,3 +315,23 @@ dialog::backdrop { background: #000a; }
 }
 .result .button[aria-disabled="true"] { color: var(--muted); cursor: default; }
 .result .button[aria-disabled="true"]:hover { background: var(--raised); }
+
+.masthead-actions, .view-tabs, .release-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.view-tabs a {
+  padding: .5rem .75rem; color: var(--muted); border: 1px solid transparent;
+  border-radius: .55rem; text-decoration: none; font-size: .92rem; font-weight: 680;
+}
+.view-tabs a:hover { color: var(--ink); }
+.view-tabs a[aria-current] { color: var(--accent); background: var(--raised); border-color: var(--border); }
+.releases-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .8rem; }
+.releases-heading h1 { font-size: clamp(1.55rem, 4vw, 2.05rem); letter-spacing: -.04em; }
+.release-cards { margin-top: 1rem; }
+.release-cards .card-body { grid-template-rows: 1.2rem 2.2rem; }
+.release-cards .card-metadata { margin: 0; }
+.release-cards .poster .icon { width: 1.3rem; height: 1.3rem; }
+#more-releases, #empty-rss { margin-top: 1rem; }
+.rss-sources:not(:empty) { display: grid; gap: .4rem; margin-bottom: 1rem; }
+.rss-sources li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .55rem 0; border-bottom: 1px solid var(--border); }
+.rss-sources li div { min-width: 0; overflow-wrap: anywhere; }
+.rss-sources li .button { flex: none; }
+#rss-status:empty { display: none; }

@@ -3,6 +3,7 @@
 !main.go
 !tmdb.go
 !prowlarr.go
+!rss.go
 !web
 !web/**
 !docker

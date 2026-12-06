@@ -699,6 +699,227 @@ async function copyDetail(button, label, value) {
   copyToast = setTimeout(() => { detailsFeedback.textContent = ""; }, 2600);
 }
 
+const releasesView = byId("releases-view");
+const rssDialog = byId("rss-settings");
+const releaseTracker = byId("release-tracker");
+const releaseKindButtons = [...document.querySelectorAll("[data-release-kind]")];
+const releasePageSize = 36;
+const releaseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const releasePosterRequests = new Map();
+let releasesData;
+let releasesRequest;
+let releasesTimer;
+let releaseKind = "";
+let releaseCount = releasePageSize;
+let rssSourcesRequest;
+let changingRSS = false;
+
+const releaseObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting || !entry.target.isConnected) continue;
+    const card = entry.target;
+    releaseObserver.unobserve(card);
+    const id = card.dataset.releaseId;
+    if (!releasePosterRequests.has(id)) {
+      releasePosterRequests.set(id, api("/api/releases/" + id + "/poster").catch(() => {
+        releasePosterRequests.delete(id);
+        return {};
+      }));
+    }
+    releasePosterRequests.get(id).then(({ poster_path }) => {
+      const image = tmdbImage(poster_path, "w342");
+      if (image && card.isConnected) card.querySelector(".poster").append(image);
+    });
+  }
+}, { rootMargin: "200px" });
+
+function releaseCard(item) {
+  const row = element("li", "card");
+  const cover = element("div", "card-cover");
+  cover.append(poster(item, "w342"));
+  const body = element("div", "card-body");
+  const heading = element("h3", "", item.title);
+  heading.title = item.title;
+  const info = element("div", "card-metadata");
+  const tracker = element("p", "", item.tracker);
+  tracker.title = item.tracker;
+  const date = new Date(item.published);
+  const dateLabel = date.getFullYear() > 1 ? releaseDate.format(date) : "";
+  info.append(tracker, element("p", "", [item.kind === "movie" ? "Film" : item.kind === "tv" ? "Show" : item.category, dateLabel].filter(Boolean).join(" · ")));
+  body.append(heading, info);
+  const link = element("a", "card-action");
+  link.href = item.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.title = item.title;
+  link.setAttribute("aria-label", item.title + " on " + item.tracker);
+  row.append(cover, body, link);
+  if (!item.poster_path) {
+    row.dataset.releaseId = item.id;
+    releaseObserver.observe(row);
+  }
+  return row;
+}
+
+function renderReleases() {
+  if (!releasesData) return;
+  const { items, sources } = releasesData;
+  const tracker = releaseTracker.value;
+  const matches = items.filter(item => (!releaseKind || item.kind === releaseKind) && (!tracker || item.tracker === tracker));
+  const cards = byId("release-cards");
+  releaseObserver.disconnect();
+  cards.replaceChildren(...matches.slice(0, releaseCount).map(releaseCard));
+  byId("more-releases").hidden = matches.length <= releaseCount;
+  byId("empty-rss").hidden = sources.length > 0;
+  const status = byId("releases-status");
+  if (!sources.length) status.textContent = "Add an RSS feed to see the latest releases.";
+  else if (!matches.length) status.textContent = tracker || releaseKind ? "No releases match these filters." : "No releases in your feeds yet.";
+  else status.textContent = matches.length + (matches.length === 1 ? " release" : " releases");
+}
+
+async function loadReleases() {
+  if (releasesView.hidden) return;
+  releasesRequest?.abort();
+  const request = new AbortController();
+  releasesRequest = request;
+  if (!releasesData) byId("releases-status").textContent = "Loading releases…";
+  try {
+    const data = await api("/api/releases", { signal: request.signal });
+    if (request.signal.aborted) return;
+    const notice = data.failed.length ? "Could not refresh " + data.failed.join(", ") + "." : "";
+    displayNotice(byId("releases-error"), notice);
+    if (JSON.stringify(releasesData) === JSON.stringify(data)) return;
+    releasesData = data;
+    const tracker = releaseTracker.value;
+    const trackers = [...new Set(data.sources.map(source => source.name))].sort((a, b) => a.localeCompare(b));
+    releaseTracker.replaceChildren(new Option("All trackers", ""), ...trackers.map(name => new Option(name, name)));
+    if (trackers.includes(tracker)) releaseTracker.value = tracker;
+    if (releasePosterRequests.size > 1800) releasePosterRequests.clear();
+    renderReleases();
+  } catch (error) {
+    if (request.signal.aborted) return;
+    if (!releasesData) byId("releases-status").textContent = "";
+    displayNotice(byId("releases-error"), error.message);
+  }
+}
+
+async function loadRSSSources() {
+  rssSourcesRequest?.abort();
+  const request = new AbortController();
+  rssSourcesRequest = request;
+  try {
+    const sources = await api("/api/rss/sources", { signal: request.signal });
+    if (request.signal.aborted) return;
+    const list = byId("rss-sources");
+    list.replaceChildren();
+    for (const source of sources) {
+      const row = element("li");
+      const text = element("div");
+      text.append(element("strong", "", source.name));
+      if (source.name !== source.host) text.append(element("p", "title-original", source.host));
+      const remove = element("button", "button secondary", "Remove");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Remove " + source.name + " feed");
+      remove.addEventListener("click", () => confirmAction("Remove this RSS feed?", "Listarr will stop showing releases from " + source.name + ".", "Remove feed", () => removeRSSSource(source)));
+      row.append(text, remove);
+      list.append(row);
+    }
+  } catch (error) {
+    if (!request.signal.aborted) displayNotice(byId("rss-error"), error.message);
+  }
+}
+
+function openRSSSettings() {
+  byId("rss-source-form").reset();
+  byId("rss-status").textContent = "";
+  displayNotice(byId("rss-error"));
+  loadRSSSources();
+  rssDialog.showModal();
+}
+
+async function removeRSSSource(source) {
+  if (changingRSS) return;
+  changingRSS = true;
+  displayNotice(byId("rss-error"));
+  try {
+    await api("/api/rss/sources/" + encodeURIComponent(source.id), { method: "DELETE" });
+    byId("rss-status").textContent = "Feed removed.";
+    loadRSSSources();
+    loadReleases();
+  } catch (error) {
+    displayNotice(byId("rss-error"), error.message);
+  } finally {
+    changingRSS = false;
+  }
+}
+
+byId("rss-source-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (changingRSS) return;
+  changingRSS = true;
+  const button = byId("add-rss-source");
+  const status = byId("rss-status");
+  button.disabled = true;
+  status.textContent = "Checking feed…";
+  displayNotice(byId("rss-error"));
+  try {
+    await api("/api/rss/sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: byId("rss-name").value.trim(), url: byId("rss-url").value.trim() }),
+    });
+    event.target.reset();
+    status.textContent = "Feed added.";
+    if (rssDialog.open) loadRSSSources();
+    loadReleases();
+  } catch (error) {
+    status.textContent = "";
+    displayNotice(byId("rss-error"), error.message);
+  } finally {
+    changingRSS = false;
+    button.disabled = false;
+  }
+});
+
+byId("open-rss").addEventListener("click", openRSSSettings);
+byId("empty-rss").addEventListener("click", openRSSSettings);
+rssDialog.addEventListener("close", () => {
+  byId("rss-url").value = "";
+  rssSourcesRequest?.abort();
+});
+
+function setReleaseFilters() {
+  releaseCount = releasePageSize;
+  renderReleases();
+}
+
+for (const button of releaseKindButtons) {
+  button.addEventListener("click", () => {
+    releaseKind = button.dataset.releaseKind;
+    for (const option of releaseKindButtons) option.setAttribute("aria-pressed", String(option === button));
+    setReleaseFilters();
+  });
+}
+releaseTracker.addEventListener("change", setReleaseFilters);
+byId("more-releases").addEventListener("click", () => {
+  const oldCount = releaseCount;
+  releaseCount += releasePageSize;
+  renderReleases();
+  byId("release-cards").children[oldCount]?.querySelector("a").focus();
+});
+
+for (const id of ["wishlist-tab", "releases-tab"]) {
+  byId(id).addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const path = event.currentTarget.pathname;
+    if (location.pathname === path) return;
+    if (location.pathname === "/") wishlistScroll = window.scrollY;
+    history.pushState(null, "", path);
+    showCurrentPage(true);
+  });
+}
+
 async function showCurrentPage(focus = false) {
   const path = location.pathname;
   if (path === detailPath) return;
@@ -708,9 +929,25 @@ async function showCurrentPage(focus = false) {
   const match = /^\/title\/(movie|tv)\/(\d+)$/.exec(path);
   const key = match ? match[1] + "/" + match[2] : "";
   const isTitle = path.startsWith("/title/");
+  const isReleases = path === "/releases";
   titlePage.hidden = !isTitle;
-  wishlistView.hidden = isTitle;
+  releasesView.hidden = !isReleases;
+  wishlistView.hidden = isTitle || isReleases;
+  byId(isReleases ? "releases-tab" : "wishlist-tab").setAttribute("aria-current", "page");
+  byId(isReleases ? "wishlist-tab" : "releases-tab").removeAttribute("aria-current");
   selectedTitle = undefined;
+  clearInterval(releasesTimer);
+  if (isReleases) {
+    document.title = "Releases · Listarr";
+    loadReleases();
+    releasesTimer = setInterval(loadReleases, 5 * 60 * 1000);
+    if (focus) {
+      window.scrollTo(0, 0);
+      byId("releases-title").focus({ preventScroll: true });
+    }
+    return;
+  }
+  releasesRequest?.abort();
   if (!isTitle) {
     document.title = "Listarr";
     if (focus) {
@@ -1002,5 +1239,10 @@ if (location.pathname.startsWith("/title/")) {
   wishlistView.hidden = true;
   titlePage.hidden = false;
 }
-loadWishlist().then(() => showCurrentPage());
+if (location.pathname === "/releases") {
+  showCurrentPage();
+  loadWishlist();
+} else {
+  loadWishlist().then(() => showCurrentPage());
+}
 api("/api/prowlarr/settings").then(updateProwlarrConnection).catch(() => {});

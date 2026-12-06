@@ -12,7 +12,14 @@
   <div class="shell">
     <header class="masthead">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="/icons.svg#list-bullets"></use></svg></span>Listarr</div>
-      <button class="button secondary" id="open-prowlarr" type="button">Connect Prowlarr</button>
+      <nav class="view-tabs" aria-label="Listarr views">
+        <a id="wishlist-tab" href="/" aria-current="page">Wishlist</a>
+        <a id="releases-tab" href="/releases">Releases</a>
+      </nav>
+      <div class="masthead-actions">
+        <button class="button secondary" id="open-prowlarr" type="button">Connect Prowlarr</button>
+        <button class="button secondary" id="open-rss" type="button">RSS feeds</button>
+      </div>
     </header>
 
     <main id="wishlist-view">
@@ -67,6 +74,29 @@
         </div>
         <p class="sr-only" id="feedback" role="status"></p>
       </section>
+    </main>
+
+    <main id="releases-view" aria-labelledby="releases-title" hidden>
+      <div class="releases-heading">
+        <h1 id="releases-title" tabindex="-1">Latest releases</h1>
+        <div class="release-filters">
+          <div class="type-filters" role="group" aria-label="Filter releases by type">
+            <button class="button secondary" type="button" data-release-kind="" aria-pressed="true">All</button>
+            <button class="button secondary" type="button" data-release-kind="movie" aria-pressed="false">Films</button>
+            <button class="button secondary" type="button" data-release-kind="tv" aria-pressed="false">Shows</button>
+          </div>
+          <label class="select-field">
+            <span class="sr-only">Filter by tracker</span>
+            <select id="release-tracker"><option value="">All trackers</option></select>
+            <svg class="icon select-icon" aria-hidden="true"><use href="/icons.svg#caret-down"></use></svg>
+          </label>
+        </div>
+      </div>
+      <p class="lookup-status" id="releases-status" role="status"></p>
+      <p class="notice" id="releases-error" role="alert" hidden></p>
+      <ul class="cards release-cards" id="release-cards"></ul>
+      <button class="button secondary" id="more-releases" type="button" hidden>Show more releases</button>
+      <button class="button secondary" id="empty-rss" type="button" hidden>Add an RSS feed</button>
     </main>
 
     <main id="title-page" aria-labelledby="details-title" hidden>
@@ -183,6 +213,25 @@
         <tbody id="prowlarr-results"></tbody>
       </table>
     </div>
+  </dialog>
+
+  <dialog id="rss-settings" class="settings-dialog" aria-labelledby="rss-settings-title">
+    <div class="dialog-heading">
+      <h2 id="rss-settings-title">RSS feeds</h2>
+      <form method="dialog"><button class="icon-button" type="submit" aria-label="Close RSS settings"><svg class="icon" aria-hidden="true"><use href="/icons.svg#x"></use></svg></button></form>
+    </div>
+    <ul class="rss-sources" id="rss-sources" aria-label="Saved feeds"></ul>
+    <form class="prowlarr-form" id="rss-source-form">
+      <label>Tracker name (optional)
+        <input id="rss-name" maxlength="100" autocomplete="off" placeholder="Uses the feed’s hostname" autofocus>
+      </label>
+      <label>RSS or Atom link
+        <input id="rss-url" type="password" inputmode="url" maxlength="4096" autocomplete="off" spellcheck="false" required>
+      </label>
+      <p class="lookup-status" id="rss-status" role="status"></p>
+      <p id="rss-error" class="notice" role="alert" hidden></p>
+      <button class="button primary" id="add-rss-source" type="submit">Add feed</button>
+    </form>
   </dialog>
 
   <dialog id="confirm" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-detail">

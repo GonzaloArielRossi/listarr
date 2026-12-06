@@ -38,6 +38,12 @@ Select **Connect Prowlarr** in the navbar. Enter the base URL that the Listarr s
 
 Open any saved title and select **Search Prowlarr**. The dialog starts with a search for the displayed title. The quick-search buttons run the displayed or alternate title, IMDb ID, TMDB ID, or TVDB ID when available. ID support varies by indexer. Edit the query to search one title or enter an ID such as `tt0133093`, `tmdb:603`, or `tvdb:81189` for a show. The results table shows protocol, age, indexer, size, grabs, peers, and categories. Select a linked title to open the tracker page in a new tab. Listarr keeps the connection settings in `./listarr-data/prowlarr.json` when using Compose.
 
+## Releases
+
+Open **RSS feeds** beside the Prowlarr button and paste each tracker's full RSS or Atom link, including any key it already contains. Give feeds from the same tracker the same name to filter them together. Choose **Releases** to browse the combined feed and filter by films, shows, or tracker. Listarr checks for newer entries every five minutes while the tab is open. Cards link to tracker posts in a new tab and use TMDB artwork where the feed or catalog can identify the title.
+
+Feed URLs are stored in `./listarr-data/rss.json` under Docker Compose. Keep this file private since the URLs can contain personal feed keys.
+
 ## Run from source
 
 With Go 1.25 or later, run `go test ./...` to test the app against simulated TMDB and Prowlarr APIs. To start it without Docker, set `TMDB_API_KEY` in your shell and run `go run .`. The default address is `127.0.0.1:8080` and the default data directory is `./data`.

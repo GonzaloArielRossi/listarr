@@ -185,6 +185,7 @@ type app struct {
 	tmdb     tmdb
 	region   string
 	prowlarr *prowlarr
+	rss      *rssService
 	wikidata *http.Client
 }
 
@@ -193,11 +194,13 @@ func (a app) handler() http.Handler {
 	mux := http.NewServeMux()
 	files := http.FileServer(http.FS(web))
 	mux.Handle("GET /", files)
-	mux.HandleFunc("GET /title/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
+	appPage := func(w http.ResponseWriter, r *http.Request) {
 		page := r.Clone(r.Context())
 		page.URL.Path = "/"
 		files.ServeHTTP(w, page)
-	})
+	}
+	mux.HandleFunc("GET /title/{kind}/{id}", appPage)
+	mux.HandleFunc("GET /releases", appPage)
 	mux.HandleFunc("GET /api/wishlist", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, a.library.snapshot())
 	})
@@ -210,6 +213,9 @@ func (a app) handler() http.Handler {
 	mux.HandleFunc("DELETE /api/wishlist/{kind}/{id}", a.deleteTitle)
 	if a.prowlarr != nil {
 		a.prowlarr.routes(mux)
+	}
+	if a.rss != nil {
+		a.rss.routes(mux)
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -445,6 +451,10 @@ func main() {
 			apiKey: strings.TrimSpace(os.Getenv("TMDB_API_KEY")),
 			client: &http.Client{Timeout: 8 * time.Second},
 		},
+	}
+	a.rss, err = openRSS(filepath.Join(dataDir, "rss.json"), a.tmdb)
+	if err != nil {
+		log.Fatalf("open RSS settings: %v", err)
 	}
 	server := &http.Server{
 		Addr:              env("LISTEN_ADDR", "127.0.0.1:8080"),
