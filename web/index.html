@@ -89,6 +89,16 @@
             <button type="button" class="button secondary" data-months="6" aria-pressed="false">6 months</button>
             <button type="button" class="button secondary" data-months="12" aria-pressed="false">1 year</button>
           </div>
+          <button class="button secondary" type="button" id="release-wishlist" aria-pressed="false">On wishlist</button>
+          <label class="select-field display-size">
+            <span class="sr-only">Releases per row</span>
+            <select id="release-size" aria-controls="release-cards">
+              <option value="4">4 per row</option>
+              <option value="5">5 per row</option>
+              <option value="6" selected>6 per row</option>
+            </select>
+            <svg class="icon select-icon" aria-hidden="true"><use href="/icons.svg#caret-down"></use></svg>
+          </label>
         </div>
       </div>
       <p class="lookup-status" id="releases-status" role="status"></p>

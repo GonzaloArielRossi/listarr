@@ -325,3 +325,17 @@ dialog::backdrop { background: #000a; }
   .masthead { grid-template-columns: auto 1fr; }
   .masthead .view-tabs { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
 }
+
+@keyframes prowlarr-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #open-prowlarr::before { animation: prowlarr-pulse 2.4s ease-in-out infinite; }
+}
+
+.feed-indicator {
+  position: absolute; top: .5rem; right: .45rem; padding: .18rem .42rem;
+  border: 1px solid #5b946f; border-radius: .4rem; color: #cff4dc;
+  background: #183824; font-size: .72rem; font-weight: 700;
+}

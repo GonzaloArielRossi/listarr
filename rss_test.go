@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,5 +162,14 @@ func TestLegacyPHPFeed(t *testing.T) {
 	if rec.Code != http.StatusOK || len(feed.Items) != 1 || feed.Items[0].Title != "Película (2026)" ||
 		feed.Items[0].URL != "https://php.example/tracker/details.php?id=127021" || strings.Contains(rec.Body.String(), "fixture-secret") {
 		t.Fatal("expected one decoded release with a credential-free tracker post link")
+	}
+}
+
+func TestLocalizedFeedCatalogID(t *testing.T) {
+	base, _ := url.Parse("https://tracker.test/rss.php")
+	entry := rssEntry{Title: "Release", Comments: "https://tracker.test/details.php?id=1", Description: "[url=https://www.imdb.com/es-es/title/tt2000042/]Info[/url] [b]Año:[/b]\n2025"}
+	item, ok := releaseFromRSS(base, rssSource{}, entry)
+	if !ok || item.IMDbID != "tt2000042" || item.ReleaseYear != "2025" {
+		t.Fatal("missing localized catalog ID or release year")
 	}
 }

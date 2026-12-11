@@ -36,16 +36,17 @@ type rssSource struct {
 }
 
 type rssRelease struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Tracker   string    `json:"tracker"`
-	Kind      string    `json:"kind"`
-	Category  string    `json:"category"`
-	URL       string    `json:"url"`
-	Published time.Time `json:"published,omitempty"`
-	Poster    string    `json:"poster_path,omitempty"`
-	tmdbID    int
-	imdbID    string
+	ReleaseYear string    `json:"release_year,omitempty"`
+	ID          string    `json:"id"`
+	Title       string    `json:"title"`
+	Tracker     string    `json:"tracker"`
+	Kind        string    `json:"kind"`
+	Category    string    `json:"category"`
+	URL         string    `json:"url"`
+	Published   time.Time `json:"published,omitempty"`
+	Poster      string    `json:"poster_path,omitempty"`
+	TMDBID      int       `json:"tmdb_id,omitempty"`
+	IMDbID      string    `json:"imdb_id,omitempty"`
 }
 
 type rssFeed struct {
@@ -287,16 +288,18 @@ type rssEntry struct {
 }
 
 var (
-	unitFeedPath     = regexp.MustCompile(`(?i)/rss/[0-9]+\.[a-z0-9_-]+/?$`)
-	unitDownloadPath = regexp.MustCompile(`(?i)/(?:torrent|torrents)/download/([0-9]+)(?:\.[a-z0-9_-]+)?/?$`)
-	unitPostPath     = regexp.MustCompile(`(?i)/(?:torrent|torrents)/[0-9]+/?$`)
-	phpDownloadPath  = regexp.MustCompile(`(?i)^(.*)/download\.php/([0-9]+)/[^/]+/.+`)
-	rssTMDB          = regexp.MustCompile(`(?i)themoviedb\.org/(movie|tv)/([0-9]+)`)
-	rssIMDb          = regexp.MustCompile(`(?i)imdb\.com/title/(tt[0-9]+)`)
-	rssPosterURL     = regexp.MustCompile(`(?i)https?://image\.tmdb\.org/t/p/(?:original|w[0-9]+)/([a-z0-9_-]+\.(?:jpg|jpeg|png|webp))(?:[?#"'<\s]|$)`)
-	rssTitleMarker   = regexp.MustCompile(`(?i)(?:^|[. _\[(\-])((?:19|20)[0-9]{2}|s[0-9]{1,3}(?:e[0-9]{1,4})?|[0-9]{3,4}[pi]|web[ ._-]?(?:dl|rip)|bluray|remux)(?:[. _\])\-]|$)`)
-	rssYear          = regexp.MustCompile(`^(?:19|20)[0-9]{2}$`)
-	rssTVMarker      = regexp.MustCompile(`(?i)(?:^|[. _\[(\-])s[0-9]{1,3}(?:e[0-9]{1,4})?(?:[. _\])\-]|$)`)
+	unitFeedPath       = regexp.MustCompile(`(?i)/rss/[0-9]+\.[a-z0-9_-]+/?$`)
+	unitDownloadPath   = regexp.MustCompile(`(?i)/(?:torrent|torrents)/download/([0-9]+)(?:\.[a-z0-9_-]+)?/?$`)
+	unitPostPath       = regexp.MustCompile(`(?i)/(?:torrent|torrents)/[0-9]+/?$`)
+	phpDownloadPath    = regexp.MustCompile(`(?i)^(.*)/download\.php/([0-9]+)/[^/]+/.+`)
+	rssTMDB            = regexp.MustCompile(`(?i)themoviedb\.org/(movie|tv)/([0-9]+)`)
+	rssIMDb            = regexp.MustCompile(`(?i)imdb\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?title/(tt[0-9]+)`)
+	rssIMDbID          = regexp.MustCompile(`(?i)\btt[0-9]{7,}\b`)
+	rssDescriptionYear = regexp.MustCompile(`(?i)\baño:\s*(?:\[/b\]\s*)?((?:19|20)[0-9]{2})\b`)
+	rssPosterURL       = regexp.MustCompile(`(?i)https?://image\.tmdb\.org/t/p/(?:original|w[0-9]+)/([a-z0-9_-]+\.(?:jpg|jpeg|png|webp))(?:[?#"'<\s]|$)`)
+	rssTitleMarker     = regexp.MustCompile(`(?i)(?:^|[. _\[(\-])((?:19|20)[0-9]{2}|s[0-9]{1,3}(?:e[0-9]{1,4})?|[0-9]{3,4}[pi]|web[ ._-]?(?:dl|rip)|bluray|remux)(?:[. _\])\-]|$)`)
+	rssYear            = regexp.MustCompile(`^(?:19|20)[0-9]{2}$`)
+	rssTVMarker        = regexp.MustCompile(`(?i)(?:^|[. _\[(\-])s[0-9]{1,3}(?:e[0-9]{1,4})?(?:[. _\])\-]|$)`)
 )
 
 func feedTime(entry rssEntry) time.Time {
@@ -452,21 +455,37 @@ func releaseFromRSS(base *url.URL, source rssSource, entry rssEntry) (rssRelease
 	meta := html.UnescapeString(entry.Description + " " + entry.Summary + " " + entry.Content + " " + entry.AtomContent)
 	if match := rssTMDB.FindStringSubmatch(meta); match != nil {
 		item.Kind = strings.ToLower(match[1])
-		item.tmdbID, _ = strconv.Atoi(match[2])
+		item.TMDBID, _ = strconv.Atoi(match[2])
+	}
+	if year := rssDescriptionYear.FindStringSubmatch(meta); year != nil {
+		item.ReleaseYear = year[1]
+	} else if marker := rssTitleMarker.FindStringSubmatch(item.Title); marker != nil && rssYear.MatchString(marker[1]) {
+		item.ReleaseYear = marker[1]
 	}
 	if match := rssIMDb.FindStringSubmatch(meta); match != nil {
-		item.imdbID = strings.ToLower(match[1])
+		item.IMDbID = strings.ToLower(match[1])
+	} else {
+		ids := rssIMDbID.FindAllString(strings.ToLower(meta), -1)
+		if len(ids) > 0 {
+			item.IMDbID = ids[0]
+			for _, id := range ids[1:] {
+				if id != item.IMDbID {
+					item.IMDbID = ""
+					break
+				}
+			}
+		}
 	}
 	for _, attr := range entry.Attributes {
 		switch strings.ToLower(attr.Name) {
 		case "tmdbid":
-			if item.tmdbID == 0 {
-				item.tmdbID, _ = strconv.Atoi(attr.Value)
+			if item.TMDBID == 0 {
+				item.TMDBID, _ = strconv.Atoi(attr.Value)
 			}
 		case "imdbid":
 			value := strings.TrimPrefix(strings.ToLower(attr.Value), "tt")
-			if n, err := strconv.Atoi(value); item.imdbID == "" && err == nil && n > 0 {
-				item.imdbID = fmt.Sprintf("tt%07d", n)
+			if n, err := strconv.Atoi(value); item.IMDbID == "" && err == nil && n > 0 {
+				item.IMDbID = fmt.Sprintf("tt%07d", n)
 			}
 		case "category":
 			if item.Kind == "" {
@@ -637,10 +656,10 @@ func (s *rssService) poster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cacheKey := item.ID
-	if item.tmdbID > 0 && validKind(item.Kind) {
-		cacheKey = item.Kind + "/" + strconv.Itoa(item.tmdbID)
-	} else if item.imdbID != "" {
-		cacheKey = item.Kind + "/" + item.imdbID
+	if item.TMDBID > 0 && validKind(item.Kind) {
+		cacheKey = item.Kind + "/" + strconv.Itoa(item.TMDBID)
+	} else if item.IMDbID != "" {
+		cacheKey = item.Kind + "/" + item.IMDbID
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
@@ -684,8 +703,8 @@ func releaseTitleMetadata(item title) rssTitleMetadata {
 }
 
 func (s *rssService) lookupReleaseTitle(ctx context.Context, item rssRelease) (rssTitleMetadata, error) {
-	if item.tmdbID > 0 && validKind(item.Kind) {
-		found, err := s.tmdb.details(ctx, item.Kind, item.tmdbID)
+	if item.TMDBID > 0 && validKind(item.Kind) {
+		found, err := s.tmdb.details(ctx, item.Kind, item.TMDBID)
 		if err != nil && !errors.Is(err, upstreamStatus(http.StatusNotFound)) {
 			return rssTitleMetadata{}, err
 		}
@@ -693,10 +712,13 @@ func (s *rssService) lookupReleaseTitle(ctx context.Context, item rssRelease) (r
 			return releaseTitleMetadata(found), nil
 		}
 	}
-	if item.imdbID != "" {
-		found, err := s.tmdb.search(ctx, item.imdbID, 1)
+	if item.IMDbID != "" {
+		found, err := s.tmdb.search(ctx, item.IMDbID, 1)
 		if err != nil {
 			return rssTitleMetadata{}, err
+		}
+		if len(found.Titles) == 1 {
+			return releaseTitleMetadata(found.Titles[0]), nil
 		}
 		var candidates []title
 		for _, title := range found.Titles {

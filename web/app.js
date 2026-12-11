@@ -185,6 +185,7 @@ async function loadCardMetadata(row) {
   if (!item) return;
   try {
     await refreshMetadata(item);
+    updateFeedIndicator(row, item);
     showCardMetadata(item, row.querySelector(".card-metadata"), row.querySelector(".card-origin"));
   } catch {
     // Keep the fields already saved with the title.
@@ -255,6 +256,7 @@ function card(item) {
   cover.append(poster(item, "w342"), media, origin);
   body.append(heading, info, status, element("small", "card-platforms"));
   row.append(body, cover, action);
+  updateFeedIndicator(row, item);
   return row;
 }
 
@@ -679,17 +681,35 @@ const releasesView = byId("releases-view");
 const rssDialog = byId("rss-settings");
 const releaseTracker = byId("release-tracker");
 let releaseSince = "";
-const titleReleaseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const localDate = () => new Date().toLocaleDateString("sv-SE");
 
 const releaseKindButtons = [...document.querySelectorAll("[data-release-kind]")];
 const releasePageSize = 36;
-const releaseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const releaseMetadataRequests = new Map();
 const releaseMetadata = new Map();
 let releaseDateCheck;
 let checkingReleaseDates = false;
 let releasesData;
+const wishlistFeedFilter = byId("release-wishlist");
+
+function matchesWishlist(release, title) {
+  if (release.imdb_id && title.imdb_id) return release.imdb_id === title.imdb_id;
+  if (release.kind && release.kind !== title.media_type) return false;
+  if (release.tmdb_id && release.kind) return release.tmdb_id === title.id;
+  const year = title.release_date?.slice(0, 4);
+  if (!release.kind || !year || release.release_year !== year) return false;
+  const words = value => normalize(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const name = words(release.title).split(/\s+(?=(?:19|20)\d{2}\b|s\d{1,3}(?:e\d+)?\b)/i)[0];
+  return [title.title, title.original_title].some(value => value && words(value) === name);
+}
+
+function updateFeedIndicator(row, item) {
+  const present = releasesData?.items.some(release => matchesWishlist(release, item));
+  const badge = row.querySelector(".feed-indicator");
+  if (present && !badge) row.querySelector(".card-cover").append(element("span", "feed-indicator", "In feed"));
+  if (!present) badge?.remove();
+}
+
 let releasesRequest;
 let releasesTimer;
 let releaseKind = "";
@@ -717,6 +737,7 @@ const releaseObserver = new IntersectionObserver((entries) => {
     readReleaseMetadata(card.dataset.releaseId).then(metadata => {
       const image = tmdbImage(metadata?.poster_path, "w342");
       if (!card.isConnected) return;
+      if (metadata?.release_date) card.querySelector(".release-year").textContent = metadata.release_date.slice(0, 4);
       if (image && !card.querySelector(".poster img")) card.querySelector(".poster").append(image);
       if (metadata?.kind && !card.querySelector(".media-badge")) card.querySelector(".card-cover").append(mediaBadge(metadata.kind));
     });
@@ -725,7 +746,8 @@ const releaseObserver = new IntersectionObserver((entries) => {
 
 function releaseCandidates() {
   const tracker = releaseTracker.value;
-  return (releasesData?.items || []).filter(item => (!releaseKind || (item.kind || releaseMetadata.get(item.id)?.kind) === releaseKind) && (!tracker || item.tracker === tracker));
+  return (releasesData?.items || []).filter(item => (!releaseKind || (item.kind || releaseMetadata.get(item.id)?.kind) === releaseKind) && (!tracker || item.tracker === tracker) &&
+    (wishlistFeedFilter.getAttribute("aria-pressed") !== "true" || saved.some(title => matchesWishlist(item, title))));
 }
 
 async function applyReleaseFilters() {
@@ -759,14 +781,8 @@ function releaseCard(item) {
   const info = element("div", "card-metadata");
   const tracker = element("p", "", item.tracker);
   tracker.title = item.tracker;
-  const date = new Date(item.published);
-  const catalogDate = metadata?.release_date;
-  const dateLabel = releaseSince && catalogDate
-    ? (item.kind === "tv" ? "First aired " : "Released ") + titleReleaseDate.format(new Date(catalogDate))
-    : date.getFullYear() > 1 ? releaseDate.format(date) : "";
-  const details = element("p", "", [item.kind === "movie" ? "Film" : item.kind === "tv" ? "Show" : item.category, dateLabel].filter(Boolean).join(" · "));
-  details.title = details.textContent;
-  info.append(tracker, details);
+  const year = metadata?.release_date?.slice(0, 4) || item.release_year;
+  info.append(element("p", "release-year", year || "Year unavailable"), tracker);
   body.append(heading, info);
   const link = element("a", "card-action");
   link.href = item.url;
@@ -776,7 +792,7 @@ function releaseCard(item) {
   link.setAttribute("aria-label", item.title + " on " + item.tracker);
   link.dataset.releaseId = item.id;
   row.append(cover, body, link);
-  if ((!posterPath || !item.kind) && !metadata) {
+  if (!metadata) {
     row.dataset.releaseId = item.id;
     releaseObserver.observe(row);
   }
@@ -807,12 +823,12 @@ function renderReleases() {
     const unknown = candidates.filter(item => !releaseMetadata.get(item.id)?.release_date).length;
     const count = matches.length ? matches.length + (matches.length === 1 ? " release" : " releases") : "No releases match these filters.";
     status.textContent = unknown ? count + " · " + unknown + " without a verified date" : count;
-  } else if (!matches.length) status.textContent = releaseTracker.value || releaseKind ? "No releases match these filters." : "No releases in your feeds yet.";
+  } else if (!matches.length) status.textContent = releaseTracker.value || releaseKind || wishlistFeedFilter.getAttribute("aria-pressed") === "true" ? "No releases match these filters." : "No releases in your feeds yet.";
   else status.textContent = matches.length + (matches.length === 1 ? " release" : " releases");
 }
 
 async function loadReleases() {
-  if (releasesView.hidden) return;
+  if (releasesView.hidden && wishlistView.hidden) return;
   releasesRequest?.abort();
   const request = new AbortController();
   releasesRequest = request;
@@ -823,10 +839,14 @@ async function loadReleases() {
     const notice = data.failed.length ? "Could not refresh " + data.failed.join(", ") + "." : "";
     displayNotice(byId("releases-error"), notice);
     if (JSON.stringify(releasesData) === JSON.stringify(data)) {
-      if (releaseSince && !checkingReleaseDates) applyReleaseFilters();
+      if (!releasesView.hidden) applyReleaseFilters();
       return;
     }
     releasesData = data;
+    for (const row of cards.children) {
+      const item = saved.find(title => keyFor(title) === row.dataset.availabilityKey);
+      if (item) updateFeedIndicator(row, item);
+    }
     const tracker = releaseTracker.value;
     const trackers = [...new Set(data.sources.map(source => source.name))].sort((a, b) => a.localeCompare(b));
     releaseTracker.replaceChildren(new Option("All trackers", ""), ...trackers.map(name => new Option(name, name)));
@@ -835,7 +855,7 @@ async function loadReleases() {
     for (const id of releaseMetadata.keys()) {
       if (!active.has(id)) releaseMetadata.delete(id);
     }
-    applyReleaseFilters();
+    if (!releasesView.hidden) applyReleaseFilters();
   } catch (error) {
     if (request.signal.aborted) return;
     if (!releasesData) byId("releases-status").textContent = "";
@@ -953,6 +973,20 @@ for (const button of releaseKindButtons) {
     setReleaseFilters();
   });
 }
+wishlistFeedFilter.addEventListener("click", () => {
+  wishlistFeedFilter.setAttribute("aria-pressed", String(wishlistFeedFilter.getAttribute("aria-pressed") !== "true"));
+  setReleaseFilters();
+});
+const releaseSize = byId("release-size");
+try {
+  const columns = localStorage.getItem("listarr.releaseColumns");
+  if (["4", "5", "6"].includes(columns)) releaseSize.value = columns;
+} catch {}
+byId("release-cards").dataset.columns = releaseSize.value;
+releaseSize.addEventListener("change", () => {
+  byId("release-cards").dataset.columns = releaseSize.value;
+  try { localStorage.setItem("listarr.releaseColumns", releaseSize.value); } catch {}
+});
 releaseTracker.addEventListener("change", setReleaseFilters);
 const windowButtons = document.querySelectorAll("[data-months]");
 for (const button of windowButtons) {
@@ -1002,17 +1036,20 @@ async function showCurrentPage(focus = false) {
   byId(isReleases ? "wishlist-tab" : "releases-tab").removeAttribute("aria-current");
   selectedTitle = undefined;
   clearInterval(releasesTimer);
-  if (isReleases) {
-    document.title = "Releases · Listarr";
+  if (!isTitle) {
     loadReleases();
     releasesTimer = setInterval(loadReleases, 5 * 60 * 1000);
+  }
+  if (isReleases) {
+    document.title = "Releases · Listarr";
+
     if (focus) {
       window.scrollTo(0, 0);
       byId("releases-title").focus({ preventScroll: true });
     }
     return;
   }
-  releasesRequest?.abort();
+  if (isTitle) releasesRequest?.abort();
   releaseDateCheck = undefined;
   checkingReleaseDates = false;
   if (!isTitle) {
@@ -1300,6 +1337,7 @@ confirmDialog.addEventListener("close", () => {
 async function loadWishlist() {
   try {
     saved = await api("/api/wishlist");
+    if (releasesData && !releasesView.hidden) applyReleaseFilters();
     loaded = true;
     updateLanguages();
     renderList();
