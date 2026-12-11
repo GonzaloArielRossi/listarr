@@ -139,14 +139,16 @@ func (t tmdb) details(ctx context.Context, kind string, id int) (title, error) {
 }
 
 type movieAvailability struct {
-	Region           string `json:"region"`
-	Theatrical       bool   `json:"theatrical"`
-	TheatricalRegion string `json:"theatrical_region,omitempty"`
-	Upcoming         bool   `json:"upcoming"`
-	Streaming        bool   `json:"streaming"`
+	Providers        []string `json:"providers,omitempty"`
+	WatchURL         string   `json:"watch_url,omitempty"`
+	Region           string   `json:"region"`
+	Theatrical       bool     `json:"theatrical"`
+	TheatricalRegion string   `json:"theatrical_region,omitempty"`
+	Upcoming         bool     `json:"upcoming"`
+	Streaming        bool     `json:"streaming"`
 }
 
-func (t tmdb) availability(ctx context.Context, id int, region string) (movieAvailability, error) {
+func (t tmdb) availability(ctx context.Context, kind string, id int, region string) (movieAvailability, error) {
 	var releases struct {
 		Results []struct {
 			Region string `json:"iso_3166_1"`
@@ -156,17 +158,23 @@ func (t tmdb) availability(ctx context.Context, id int, region string) (movieAva
 			} `json:"release_dates"`
 		} `json:"results"`
 	}
+	type provider struct {
+		Name string `json:"provider_name"`
+	}
 	var providers struct {
 		Results map[string]struct {
-			Subscription []json.RawMessage `json:"flatrate"`
-			Free         []json.RawMessage `json:"free"`
-			Ads          []json.RawMessage `json:"ads"`
+			Link         string     `json:"link"`
+			Subscription []provider `json:"flatrate"`
+			Free         []provider `json:"free"`
+			Ads          []provider `json:"ads"`
 		} `json:"results"`
 	}
-	path := "/movie/" + strconv.Itoa(id)
+	path := "/" + kind + "/" + strconv.Itoa(id)
 	var releaseErr, providerErr error
 	var pending sync.WaitGroup
-	pending.Go(func() { releaseErr = t.fetch(ctx, path+"/release_dates", nil, &releases) })
+	if kind == "movie" {
+		pending.Go(func() { releaseErr = t.fetch(ctx, path+"/release_dates", nil, &releases) })
+	}
 	pending.Go(func() { providerErr = t.fetch(ctx, path+"/watch/providers", nil, &providers) })
 	pending.Wait()
 
@@ -200,9 +208,19 @@ func (t tmdb) availability(ctx context.Context, id int, region string) (movieAva
 	}
 	if providerErr == nil {
 		offers := providers.Results[region]
+		result.WatchURL = offers.Link
+		seen := map[string]bool{}
+		for _, group := range [][]provider{offers.Subscription, offers.Free, offers.Ads} {
+			for _, p := range group {
+				if p.Name != "" && !seen[p.Name] {
+					seen[p.Name] = true
+					result.Providers = append(result.Providers, p.Name)
+				}
+			}
+		}
 		result.Streaming = len(offers.Subscription)+len(offers.Free)+len(offers.Ads) > 0
 	}
-	if releaseErr != nil && providerErr != nil {
+	if (kind == "tv" || releaseErr != nil) && providerErr != nil {
 		return result, providerErr
 	}
 	return result, nil

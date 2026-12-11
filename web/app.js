@@ -4,7 +4,6 @@ const cards = byId("cards");
 const titleFilter = byId("filter-title");
 const languageFilter = byId("filter-language");
 const typeFilters = [...document.querySelectorAll("[data-kind]")];
-const layoutButtons = [...document.querySelectorAll(".layout-switch button")];
 const displaySize = byId("display-size");
 const listError = byId("list-error");
 const searchTMDB = byId("search-tmdb");
@@ -37,7 +36,7 @@ const cardObserver = new IntersectionObserver((entries) => {
     if (entry.isIntersecting && entry.target.isConnected) {
       const row = entry.target;
       cardObserver.unobserve(row);
-      if (row.dataset.movieId) showAvailability(row);
+      if (row.dataset.availabilityKey) showAvailability(row);
       if (row.dataset.metadataKey) loadCardMetadata(row);
     }
   }
@@ -50,7 +49,6 @@ let detailPath = "";
 let wishlistScroll = 0;
 let lastCard;
 let gridColumns = "6";
-let rowSize = "medium";
 let typeFilter = "";
 let confirmedAction;
 let changingList = false;
@@ -128,46 +126,12 @@ function normalize(text) {
   return String(text ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase();
 }
 
-const gridSizes = [["4", "4 per row"], ["5", "5 per row"], ["6", "6 per row"]];
-const listSizes = [["compact", "Compact"], ["medium", "Medium"], ["large", "Large"]];
-
-function applyDisplayOptions(layout) {
-  const list = layout === "list";
-  cards.dataset.layout = layout;
-  cards.dataset.columns = gridColumns;
-  cards.dataset.rowSize = rowSize;
-  if (displaySize.dataset.layout !== layout) {
-    displaySize.dataset.layout = layout;
-    const sizes = list ? listSizes : gridSizes;
-    displaySize.replaceChildren(...sizes.map(([value, label]) => new Option(label, value)));
-    byId("display-size-label").textContent = list ? "List row size" : "Cards per row";
-  }
-  displaySize.value = list ? rowSize : gridColumns;
-  for (const button of layoutButtons) {
-    button.setAttribute("aria-pressed", String(button.dataset.layout === layout));
-  }
-}
-
-function saveDisplayOptions(layout) {
-  applyDisplayOptions(layout);
-  try {
-    localStorage.setItem("listarr.display", JSON.stringify({ layout, columns: gridColumns, rowSize }));
-  } catch {
-    // The current display still works when browser storage is unavailable.
-  }
-}
-
 function loadDisplayOptions() {
-  let layout = "grid";
   try {
-    const preferences = JSON.parse(localStorage.getItem("listarr.display"));
-    if (gridSizes.some(([value]) => value === preferences?.columns)) gridColumns = preferences.columns;
-    if (listSizes.some(([value]) => value === preferences?.rowSize)) rowSize = preferences.rowSize;
-    if (preferences?.layout === "list") layout = "list";
-  } catch {
-    // Keep the defaults if the saved preferences are unavailable.
-  }
-  applyDisplayOptions(layout);
+    const columns = JSON.parse(localStorage.getItem("listarr.display"))?.columns;
+    if (["4", "5", "6"].includes(columns)) gridColumns = columns;
+  } catch {}
+  displaySize.value = cards.dataset.columns = gridColumns;
 }
 
 function displayTitle(item) {
@@ -236,6 +200,16 @@ function poster(item, size) {
   return frame;
 }
 
+function mediaBadge(kind) {
+  const film = kind === "movie";
+  const media = element("span", "media-badge");
+  media.setAttribute("role", "img");
+  media.title = film ? "Film" : "TV show";
+  media.setAttribute("aria-label", media.title);
+  media.append(icon(film ? "film-slate" : "television"));
+  return media;
+}
+
 function card(item) {
   const row = element("li", "card");
   const cover = element("div", "card-cover");
@@ -246,17 +220,13 @@ function card(item) {
   const origin = element("span", "card-origin");
   origin.setAttribute("role", "img");
   const film = item.media_type === "movie";
-  const media = element("span", "media-badge");
-  media.setAttribute("role", "img");
-  media.title = film ? "Film" : "TV show";
-  media.setAttribute("aria-label", media.title);
-  media.append(icon(film ? "film-slate" : "television"));
+  const media = mediaBadge(item.media_type);
   heading.title = title;
   showCardMetadata(item, info, origin);
   if (item.origin_country == null) row.dataset.metadataKey = keyFor(item);
   const status = element("span", "badge card-status");
+  row.dataset.availabilityKey = keyFor(item);
   if (film) {
-    row.dataset.movieId = item.id;
     const today = new Date().toISOString().slice(0, 10);
     const upcoming = /^\d{4}-\d{2}-\d{2}$/.test(item.release_date) && item.release_date > today;
     status.textContent = upcoming ? "Upcoming" : "";
@@ -267,7 +237,7 @@ function card(item) {
       status.classList.add("released");
     }
   }
-  if (row.dataset.movieId || row.dataset.metadataKey) cardObserver.observe(row);
+  if (row.dataset.availabilityKey || row.dataset.metadataKey) cardObserver.observe(row);
 
   const action = element("a", "card-action");
   action.href = "/title/" + keyFor(item);
@@ -283,17 +253,20 @@ function card(item) {
     showCurrentPage(true);
   });
   cover.append(poster(item, "w342"), media, origin);
-  body.append(heading, info, status);
+  body.append(heading, info, status, element("small", "card-platforms"));
   row.append(body, cover, action);
   return row;
 }
 
 async function showAvailability(row) {
-  const id = row.dataset.movieId;
+  const id = row.dataset.availabilityKey;
   const status = row.querySelector(".card-status");
   try {
-    const { theatrical, theatrical_region, upcoming, streaming, region } =
-      await loadCardData("/api/wishlist/movie/" + id + "/availability");
+    const { theatrical, theatrical_region, upcoming, streaming, region, providers } =
+      await loadCardData("/api/wishlist/" + id + "/availability");
+    const platforms = row.querySelector(".card-platforms");
+    platforms.textContent = platforms.title = (providers || []).join(", ");
+    if (id.startsWith("tv/")) return;
     if (streaming) {
       status.textContent = "Released";
       status.classList.add("released");
@@ -360,6 +333,9 @@ function updateListActions() {
 
 function updateProwlarrConnection(connection) {
   prowlarrConnection = connection;
+  prowlarrNavbarButton.dataset.online = String(!!connection.online);
+  prowlarrNavbarButton.title = connection.online ? "Prowlarr connected" : "Prowlarr disconnected";
+  prowlarrNavbarButton.setAttribute("aria-label", prowlarrNavbarButton.title + ". Open settings");
   prowlarrNavbarButton.textContent = connection.connected ? "Prowlarr settings" : "Connect Prowlarr";
 }
 
@@ -702,11 +678,10 @@ async function copyDetail(button, label, value) {
 const releasesView = byId("releases-view");
 const rssDialog = byId("rss-settings");
 const releaseTracker = byId("release-tracker");
-const releaseSince = byId("release-since");
-const clearReleaseSince = byId("clear-release-since");
+let releaseSince = "";
 const titleReleaseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const localDate = () => new Date().toLocaleDateString("sv-SE");
-releaseSince.max = localDate();
+
 const releaseKindButtons = [...document.querySelectorAll("[data-release-kind]")];
 const releasePageSize = 36;
 const releaseDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -741,21 +716,22 @@ const releaseObserver = new IntersectionObserver((entries) => {
     releaseObserver.unobserve(card);
     readReleaseMetadata(card.dataset.releaseId).then(metadata => {
       const image = tmdbImage(metadata?.poster_path, "w342");
-      if (image && card.isConnected) card.querySelector(".poster").append(image);
+      if (!card.isConnected) return;
+      if (image && !card.querySelector(".poster img")) card.querySelector(".poster").append(image);
+      if (metadata?.kind && !card.querySelector(".media-badge")) card.querySelector(".card-cover").append(mediaBadge(metadata.kind));
     });
   }
 }, { rootMargin: "200px" });
 
 function releaseCandidates() {
   const tracker = releaseTracker.value;
-  return (releasesData?.items || []).filter(item => (!releaseKind || item.kind === releaseKind) && (!tracker || item.tracker === tracker));
+  return (releasesData?.items || []).filter(item => (!releaseKind || (item.kind || releaseMetadata.get(item.id)?.kind) === releaseKind) && (!tracker || item.tracker === tracker));
 }
 
 async function applyReleaseFilters() {
   const check = {};
   releaseDateCheck = check;
-  clearReleaseSince.hidden = !releaseSince.value;
-  const unknown = releaseSince.value ? releaseCandidates().filter(item => !releaseMetadata.has(item.id)) : [];
+  const unknown = releaseSince ? releaseCandidates().filter(item => !releaseMetadata.has(item.id)) : [];
   checkingReleaseDates = unknown.length > 0;
   renderReleases();
 
@@ -775,6 +751,8 @@ function releaseCard(item) {
   const metadata = releaseMetadata.get(item.id);
   const posterPath = item.poster_path || metadata?.poster_path;
   cover.append(poster({ poster_path: posterPath }, "w342"));
+  const kind = item.kind || metadata?.kind;
+  if (["tv", "movie"].includes(kind)) cover.append(mediaBadge(kind));
   const body = element("div", "card-body");
   const heading = element("h3", "", item.title);
   heading.title = item.title;
@@ -783,7 +761,7 @@ function releaseCard(item) {
   tracker.title = item.tracker;
   const date = new Date(item.published);
   const catalogDate = metadata?.release_date;
-  const dateLabel = releaseSince.value && catalogDate
+  const dateLabel = releaseSince && catalogDate
     ? (item.kind === "tv" ? "First aired " : "Released ") + titleReleaseDate.format(new Date(catalogDate))
     : date.getFullYear() > 1 ? releaseDate.format(date) : "";
   const details = element("p", "", [item.kind === "movie" ? "Film" : item.kind === "tv" ? "Show" : item.category, dateLabel].filter(Boolean).join(" · "));
@@ -798,7 +776,7 @@ function releaseCard(item) {
   link.setAttribute("aria-label", item.title + " on " + item.tracker);
   link.dataset.releaseId = item.id;
   row.append(cover, body, link);
-  if (!posterPath && !metadata) {
+  if ((!posterPath || !item.kind) && !metadata) {
     row.dataset.releaseId = item.id;
     releaseObserver.observe(row);
   }
@@ -808,7 +786,7 @@ function releaseCard(item) {
 function renderReleases() {
   if (!releasesData) return;
   const { sources } = releasesData;
-  const since = releaseSince.value;
+  const since = releaseSince;
   const today = localDate();
   const candidates = releaseCandidates();
   const matches = since ? candidates.filter(item => {
@@ -845,7 +823,7 @@ async function loadReleases() {
     const notice = data.failed.length ? "Could not refresh " + data.failed.join(", ") + "." : "";
     displayNotice(byId("releases-error"), notice);
     if (JSON.stringify(releasesData) === JSON.stringify(data)) {
-      if (releaseSince.value && !checkingReleaseDates) applyReleaseFilters();
+      if (releaseSince && !checkingReleaseDates) applyReleaseFilters();
       return;
     }
     releasesData = data;
@@ -874,6 +852,7 @@ async function loadRSSSources() {
     if (request.signal.aborted) return;
     const list = byId("rss-sources");
     list.replaceChildren();
+    if (!sources.length) list.append(element("li", "", "No saved feeds."));
     for (const source of sources) {
       const row = element("li");
       const text = element("div");
@@ -891,11 +870,23 @@ async function loadRSSSources() {
   }
 }
 
+function selectRSSPanel(manage) {
+  byId("rss-source-form").hidden = manage;
+  byId("rss-sources").hidden = !manage;
+  byId("rss-add-tab").setAttribute("aria-pressed", String(!manage));
+  byId("rss-manage-tab").setAttribute("aria-pressed", String(manage));
+  byId("rss-status").textContent = "";
+  displayNotice(byId("rss-error"));
+  if (manage) loadRSSSources();
+}
+byId("rss-add-tab").onclick = () => selectRSSPanel(false);
+byId("rss-manage-tab").onclick = () => selectRSSPanel(true);
+
 function openRSSSettings() {
+  selectRSSPanel(false);
   byId("rss-source-form").reset();
   byId("rss-status").textContent = "";
   displayNotice(byId("rss-error"));
-  loadRSSSources();
   rssDialog.showModal();
 }
 
@@ -963,12 +954,18 @@ for (const button of releaseKindButtons) {
   });
 }
 releaseTracker.addEventListener("change", setReleaseFilters);
-releaseSince.addEventListener("change", setReleaseFilters);
-clearReleaseSince.addEventListener("click", () => {
-  releaseSince.value = "";
-  setReleaseFilters();
-  releaseSince.focus();
-});
+const windowButtons = document.querySelectorAll("[data-months]");
+for (const button of windowButtons) {
+  button.addEventListener("click", () => {
+    const active = button.getAttribute("aria-pressed") !== "true";
+    for (const option of windowButtons) option.setAttribute("aria-pressed", String(active && option === button));
+    const today = new Date();
+    const lastDay = new Date(today.getFullYear(), today.getMonth() - Number(button.dataset.months) + 1, 0);
+    lastDay.setDate(Math.min(today.getDate(), lastDay.getDate()));
+    releaseSince = active ? lastDay.toLocaleDateString("sv-SE") : "";
+    setReleaseFilters();
+  });
+}
 byId("more-releases").addEventListener("click", () => {
   const oldCount = releaseCount;
   releaseCount += releasePageSize;
@@ -1055,6 +1052,20 @@ async function showCurrentPage(focus = false) {
   titleRequest = request;
   const options = { signal: request.signal };
   const endpoint = "/api/wishlist/" + key;
+  const watchLink = byId("details-justwatch");
+  watchLink.href = "https://www.justwatch.com/search?q=" + encodeURIComponent(selectedTitle ? displayTitle(selectedTitle) : key);
+  watchLink.title = "Find this title on JustWatch";
+  setOptionalText("details-platforms", "");
+  loadCardData(endpoint + "/availability").then(data => {
+    if (request.signal.aborted) return;
+    const country = regionNames.of(data.region);
+    const names = data.providers?.join(", ");
+    setOptionalText("details-platforms", names ? "Streaming in " + country + " · " + names : "No streaming platforms listed in " + country + ".");
+    if (/^https:\/\/www\.themoviedb\.org\//.test(data.watch_url)) {
+      watchLink.href = data.watch_url;
+      watchLink.title = "JustWatch availability for this title on TMDB";
+    }
+  }).catch(() => { if (!request.signal.aborted) setOptionalText("details-platforms", "Streaming availability unavailable."); });
   const affinity = api(endpoint + "/filmaffinity", options).then(({ id }) => ({ id }), () => ({ failed: true }));
   try {
     const item = await api(endpoint + "/details", options);
@@ -1220,14 +1231,9 @@ previous.addEventListener("click", () => search(completedQuery, currentPage - 1)
 next.addEventListener("click", () => search(completedQuery, currentPage + 1));
 titleFilter.addEventListener("input", renderList);
 languageFilter.addEventListener("change", renderList);
-for (const button of layoutButtons) {
-  button.addEventListener("click", () => saveDisplayOptions(button.dataset.layout));
-}
 displaySize.addEventListener("change", () => {
-  const layout = cards.dataset.layout;
-  if (layout === "list") rowSize = displaySize.value;
-  else gridColumns = displaySize.value;
-  saveDisplayOptions(layout);
+  gridColumns = cards.dataset.columns = displaySize.value;
+  try { localStorage.setItem("listarr.display", JSON.stringify({ columns: gridColumns })); } catch {}
 });
 for (const button of typeFilters) {
   button.addEventListener("click", () => setTypeFilter(typeFilter === button.dataset.kind ? "" : button.dataset.kind));
@@ -1315,4 +1321,9 @@ if (location.pathname === "/releases") {
 } else {
   loadWishlist().then(() => showCurrentPage());
 }
-api("/api/prowlarr/settings").then(updateProwlarrConnection).catch(() => {});
+async function refreshConnection() {
+  try { updateProwlarrConnection(await api("/api/prowlarr/settings")); }
+  catch { updateProwlarrConnection({ ...prowlarrConnection, online: false }); }
+}
+refreshConnection();
+setInterval(() => { if (!document.hidden) refreshConnection(); }, 60000);

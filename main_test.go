@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -55,7 +56,7 @@ func fakeTMDB(w http.ResponseWriter, r *http.Request) {
 		]}`))
 	case "/movie/42/watch/providers":
 		_, _ = w.Write([]byte(`{"results":{
-			"AR":{"flatrate":[{"provider_id":1}]},
+			"AR":{"flatrate":[{"provider_id":1,"provider_name":"Example TV"}]},
 			"CA":{"rent":[{"provider_id":2}],"buy":[{"provider_id":3}]},
 			"US":{"ads":[{"provider_id":4}]}
 		}}`))
@@ -97,7 +98,7 @@ func TestMovieAvailability(t *testing.T) {
 		id   string
 		want movieAvailability
 	}{
-		{"local release and streaming", "42", movieAvailability{Region: "AR", Theatrical: true, TheatricalRegion: "AR", Streaming: true}},
+		{"local release and streaming", "42", movieAvailability{Region: "AR", Theatrical: true, TheatricalRegion: "AR", Streaming: true, Providers: []string{"Example TV"}}},
 		{"prefer local limited release", "42", movieAvailability{Region: "GB", Theatrical: true, TheatricalRegion: "GB"}},
 		{"theatrical release abroad and local rentals", "42", movieAvailability{Region: "CA", Theatrical: true, TheatricalRegion: "AR"}},
 		{"theatrical release abroad and local free streaming", "42", movieAvailability{Region: "US", Theatrical: true, TheatricalRegion: "AR", Streaming: true}},
@@ -113,7 +114,7 @@ func TestMovieAvailability(t *testing.T) {
 				t.Fatalf("unexpected status %d: %s", response.Code, response.Body)
 			}
 			var got movieAvailability
-			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil || got != want {
+			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %+v, want %+v (error: %v)", got, want, err)
 			}
 		})

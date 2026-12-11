@@ -57,6 +57,7 @@ type rssFeed struct {
 }
 
 type rssTitleMetadata struct {
+	Kind        string `json:"kind,omitempty"`
 	PosterPath  string `json:"poster_path"`
 	ReleaseDate string `json:"release_date"`
 }
@@ -210,6 +211,7 @@ func (s *rssService) addSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Enter a full RSS or Atom link and a tracker name up to 100 bytes.")
 		return
 	}
+	u.RawQuery = strings.NewReplacer(`\&`, "&", "&amp;", "&").Replace(u.RawQuery)
 	u.Fragment = ""
 	if name == "" {
 		name = u.Hostname()
@@ -288,6 +290,7 @@ var (
 	unitFeedPath     = regexp.MustCompile(`(?i)/rss/[0-9]+\.[a-z0-9_-]+/?$`)
 	unitDownloadPath = regexp.MustCompile(`(?i)/(?:torrent|torrents)/download/([0-9]+)(?:\.[a-z0-9_-]+)?/?$`)
 	unitPostPath     = regexp.MustCompile(`(?i)/(?:torrent|torrents)/[0-9]+/?$`)
+	phpDownloadPath  = regexp.MustCompile(`(?i)^(.*)/download\.php/([0-9]+)/[^/]+/.+`)
 	rssTMDB          = regexp.MustCompile(`(?i)themoviedb\.org/(movie|tv)/([0-9]+)`)
 	rssIMDb          = regexp.MustCompile(`(?i)imdb\.com/title/(tt[0-9]+)`)
 	rssPosterURL     = regexp.MustCompile(`(?i)https?://image\.tmdb\.org/t/p/(?:original|w[0-9]+)/([a-z0-9_-]+\.(?:jpg|jpeg|png|webp))(?:[?#"'<\s]|$)`)
@@ -310,6 +313,7 @@ func feedTime(entry rssEntry) time.Time {
 func trackerPost(base *url.URL, entry rssEntry) string {
 	unit := unitFeedPath.FindStringIndex(base.Path)
 	downloadID := ""
+	phpPost := ""
 	refs := []string{entry.Comments}
 	enclosures := []string{entry.Enclosure.URL}
 	for _, link := range entry.Links {
@@ -323,14 +327,26 @@ func trackerPost(base *url.URL, entry rssEntry) string {
 	if guid, err := url.Parse(strings.TrimSpace(entry.GUID)); err == nil && (guid.Host != "" || strings.HasPrefix(guid.Path, "/")) {
 		refs = append(refs, entry.GUID)
 	}
-	for _, ref := range refs {
+	for _, ref := range append(refs, enclosures...) {
 		ref = strings.TrimSpace(ref)
 		u, err := url.Parse(ref)
 		if err != nil || ref == "" || tmdbPattern.MatchString(ref) || u.Path == "" && u.Host == "" {
 			continue
 		}
 		u = base.ResolveReference(u)
-		if rssURL(u.String()) == nil || slices.Contains(enclosures, ref) {
+		if rssURL(u.String()) == nil {
+			continue
+		}
+		if strings.HasSuffix(strings.ToLower(base.Path), "/rss.php") && strings.EqualFold(u.Host, base.Host) {
+			directory := base.Path[:strings.LastIndex(base.Path, "/")]
+			if match := phpDownloadPath.FindStringSubmatch(u.Path); match != nil && match[1] == directory {
+				// Legacy PHP trackers put the torrent ID before the private download key.
+				post := &url.URL{Scheme: base.Scheme, Host: base.Host, Path: match[1] + "/details.php", RawQuery: "id=" + match[2]}
+				phpPost = post.String()
+				continue
+			}
+		}
+		if slices.Contains(enclosures, ref) {
 			continue
 		}
 		if match := unitDownloadPath.FindStringSubmatch(u.Path); match != nil && strings.EqualFold(u.Host, base.Host) {
@@ -380,7 +396,7 @@ func trackerPost(base *url.URL, entry rssEntry) string {
 			return (&url.URL{Scheme: base.Scheme, Host: base.Host, Path: prefix + "/torrents/" + id}).String()
 		}
 	}
-	return ""
+	return phpPost
 }
 
 func rssFeedSecretIn(base, post *url.URL) bool {
@@ -499,7 +515,9 @@ func (s *rssService) fetchFeed(ctx context.Context, source rssSource) ([]rssRele
 		RDF     []rssEntry `xml:"item"`
 		Atom    []rssEntry `xml:"entry"`
 	}
-	if err := xml.NewDecoder(io.LimitReader(resp.Body, 6<<20)).Decode(&feed); err != nil {
+	decoder := xml.NewDecoder(io.LimitReader(resp.Body, 6<<20))
+	decoder.CharsetReader = rssCharsetReader
+	if err := decoder.Decode(&feed); err != nil {
 		return nil, err
 	}
 	var entries []rssEntry
@@ -525,6 +543,24 @@ func (s *rssService) fetchFeed(ctx context.Context, source rssSource) ([]rssRele
 	}
 	slices.SortStableFunc(items, func(a, b rssRelease) int { return b.Published.Compare(a.Published) })
 	return items, nil
+}
+
+func rssCharsetReader(label string, input io.Reader) (io.Reader, error) {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "iso-8859-1", "iso8859-1", "latin1", "latin-1":
+		data, err := io.ReadAll(input)
+		if err != nil {
+			return nil, err
+		}
+		var utf8 strings.Builder
+		utf8.Grow(len(data))
+		for _, value := range data {
+			utf8.WriteRune(rune(value))
+		}
+		return strings.NewReader(utf8.String()), nil
+	default:
+		return nil, fmt.Errorf("unsupported RSS encoding %q", label)
+	}
 }
 
 func (s *rssService) releases(w http.ResponseWriter, r *http.Request) {
@@ -644,7 +680,7 @@ func releaseTitleMetadata(item title) rssTitleMetadata {
 	if parsed, err := time.Parse(time.DateOnly, date); err != nil || parsed.IsZero() {
 		date = ""
 	}
-	return rssTitleMetadata{item.PosterPath, date}
+	return rssTitleMetadata{PosterPath: item.PosterPath, ReleaseDate: date, Kind: item.Kind}
 }
 
 func (s *rssService) lookupReleaseTitle(ctx context.Context, item rssRelease) (rssTitleMetadata, error) {

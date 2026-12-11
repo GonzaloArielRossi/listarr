@@ -205,7 +205,7 @@ func (a app) handler() http.Handler {
 		writeJSON(w, http.StatusOK, a.library.snapshot())
 	})
 	mux.HandleFunc("GET /api/search", a.search)
-	mux.HandleFunc("GET /api/wishlist/movie/{id}/availability", a.movieAvailability)
+	mux.HandleFunc("GET /api/wishlist/{kind}/{id}/availability", a.movieAvailability)
 	mux.HandleFunc("GET /api/wishlist/{kind}/{id}/metadata", a.titleMetadata)
 	mux.HandleFunc("GET /api/wishlist/{kind}/{id}/details", a.titlePage)
 	mux.HandleFunc("GET /api/wishlist/{kind}/{id}/filmaffinity", a.titleFilmAffinity)
@@ -304,15 +304,16 @@ func (a app) titleMetadata(w http.ResponseWriter, r *http.Request) {
 
 func (a app) movieAvailability(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id < 1 || id > maxTMDBID {
-		writeError(w, http.StatusBadRequest, "Select a valid film.")
+	kind := r.PathValue("kind")
+	if (kind != "movie" && kind != "tv") || err != nil || id < 1 || id > maxTMDBID {
+		writeError(w, http.StatusBadRequest, "Select a valid title.")
 		return
 	}
-	if item, found := a.library.find("movie", id); !found || item.Archived {
-		writeError(w, http.StatusNotFound, "This film is no longer in the library.")
+	if item, found := a.library.find(kind, id); !found || item.Archived {
+		writeError(w, http.StatusNotFound, "This title is no longer in the library.")
 		return
 	}
-	availability, err := a.tmdb.availability(r.Context(), id, a.region)
+	availability, err := a.tmdb.availability(r.Context(), kind, id, a.region)
 	if err != nil {
 		writeTMDBError(w, err)
 		return

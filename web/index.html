@@ -11,7 +11,7 @@
 <body>
   <div class="shell">
     <header class="masthead">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="/icons.svg#list-bullets"></use></svg></span>Listarr</div>
+      <a class="brand" href="/" aria-label="Listarr home"><span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="/icons.svg#list-bullets"></use></svg></span>Listarr</a>
       <nav class="view-tabs" aria-label="Listarr views">
         <a id="wishlist-tab" href="/" aria-current="page">Wishlist</a>
         <a id="releases-tab" href="/releases">Releases</a>
@@ -44,14 +44,6 @@
             <select id="filter-language"><option value="">All original languages</option></select>
             <svg class="icon select-icon" aria-hidden="true"><use href="/icons.svg#caret-down"></use></svg>
           </label>
-        </div>
-        <div class="results-toolbar">
-          <p class="list-summary" id="summary" aria-live="polite">Loading wishlist…</p>
-          <div class="display-controls">
-            <div class="layout-switch" role="group" aria-label="Display layout">
-              <button class="button secondary" type="button" data-layout="grid" aria-pressed="true" aria-controls="cards">Grid</button>
-              <button class="button secondary" type="button" data-layout="list" aria-pressed="false" aria-controls="cards">List</button>
-            </div>
             <label class="select-field display-size">
               <span class="sr-only" id="display-size-label">Cards per row</span>
               <select id="display-size" aria-controls="cards">
@@ -61,7 +53,10 @@
               </select>
               <svg class="icon select-icon" aria-hidden="true"><use href="/icons.svg#caret-down"></use></svg>
             </label>
-          </div>
+        </div>
+        <div class="results-toolbar">
+          <p class="list-summary" id="summary" aria-live="polite">Loading wishlist…</p>
+
         </div>
         <p class="notice" id="list-error" role="alert" hidden></p>
         <ul class="cards" id="cards" data-layout="grid" data-columns="6"></ul>
@@ -90,8 +85,10 @@
             <select id="release-tracker"><option value="">All trackers</option></select>
             <svg class="icon select-icon" aria-hidden="true"><use href="/icons.svg#caret-down"></use></svg>
           </label>
-          <label class="release-since">Released since <input id="release-since" type="date"></label>
-          <button class="button secondary" id="clear-release-since" type="button" hidden>Clear date</button>
+          <div class="type-filters" role="group" aria-label="Title release window">
+            <button type="button" class="button secondary" data-months="6" aria-pressed="false">6 months</button>
+            <button type="button" class="button secondary" data-months="12" aria-pressed="false">1 year</button>
+          </div>
         </div>
       </div>
       <p class="lookup-status" id="releases-status" role="status"></p>
@@ -115,8 +112,10 @@
             <a class="button secondary" id="details-imdb" target="_blank" rel="noopener noreferrer" aria-label="IMDb" hidden><img class="service-logo" src="/imdb.svg" alt=""></a>
             <a class="button secondary" id="details-tmdb" target="_blank" rel="noopener noreferrer" aria-label="TMDB"><img class="service-logo" src="/tmdb.svg" alt=""></a>
             <a class="button secondary" id="details-filmaffinity" target="_blank" rel="noopener noreferrer" aria-label="FilmAffinity" hidden><img class="service-logo" src="/filmaffinity.svg" alt=""></a>
+            <a class="button secondary" id="details-justwatch" target="_blank" rel="noopener noreferrer">JustWatch</a>
             <a class="button secondary" id="details-tvdb" target="_blank" rel="noopener noreferrer" aria-label="TVDB" hidden><img class="service-logo" src="/tvdb.svg" alt=""></a>
           </div>
+          <p id="details-platforms" class="title-original" hidden></p>
           <div id="details-copy" class="title-copy" role="group" aria-label="Copy title or ID" hidden></div>
           <p id="filmaffinity-status" class="title-original" role="status" hidden></p>
           <div class="title-tools" id="details-actions" hidden>
@@ -222,7 +221,11 @@
       <h2 id="rss-settings-title">RSS feeds</h2>
       <form method="dialog"><button class="icon-button" type="submit" aria-label="Close RSS settings"><svg class="icon" aria-hidden="true"><use href="/icons.svg#x"></use></svg></button></form>
     </div>
-    <ul class="rss-sources" id="rss-sources" aria-label="Saved feeds"></ul>
+    <div class="view-tabs rss-tabs" aria-label="Feed settings">
+      <button class="button secondary" id="rss-add-tab" aria-controls="rss-source-form" aria-pressed="true">Add feed</button>
+      <button class="button secondary" id="rss-manage-tab" aria-controls="rss-sources" aria-pressed="false">Manage feeds</button>
+    </div>
+    <ul hidden class="rss-sources" id="rss-sources" aria-label="Saved feeds"></ul>
     <form class="prowlarr-form" id="rss-source-form">
       <label>Tracker name (optional)
         <input id="rss-name" maxlength="100" autocomplete="off" placeholder="Uses the feed’s hostname" autofocus>
@@ -230,10 +233,11 @@
       <label>RSS or Atom link
         <input id="rss-url" type="password" inputmode="url" maxlength="4096" autocomplete="off" spellcheck="false" required>
       </label>
-      <p class="lookup-status" id="rss-status" role="status"></p>
-      <p id="rss-error" class="notice" role="alert" hidden></p>
       <button class="button primary" id="add-rss-source" type="submit">Add feed</button>
     </form>
+      <p class="lookup-status" id="rss-status" role="status"></p>
+      <p id="rss-error" class="notice" role="alert" hidden></p>
+
   </dialog>
 
   <dialog id="confirm" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-detail">

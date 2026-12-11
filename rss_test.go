@@ -122,3 +122,44 @@ func TestRSSAggregation(t *testing.T) {
 	call("DELETE", "/api/rss/sources/"+data.Sources[0].ID, "", http.StatusNoContent)
 	call("GET", "/api/releases/"+movie.ID+"/poster", "", http.StatusNotFound)
 }
+
+func TestLegacyPHPFeed(t *testing.T) {
+	service, err := openRSS(filepath.Join(t.TempDir(), "rss.json"), tmdb{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.client.Transport = prowlarrTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.RawQuery != "feed=dl&cat=6,1&description&limit=50&passkey=fixture-secret" {
+			t.Fatal("feed query was not sent intact")
+		}
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/xml; charset=iso-8859-1")
+		fmt.Fprint(rec, "<?xml version=\"1.0\" encoding=\"iso-8859-1\"?>"+
+			`<rss version="2.0"><channel><item><title>`+"Pel\xedcula (2026)"+`</title>
+			<link>https://php.example/tracker/download.php/127021/fixture-secret/movie.torrent</link>
+			<description><![CDATA[https://www.themoviedb.org/movie/42]]></description>
+			<pubDate>Fri, 11 Dec 2026 09:11:33 +0000</pubDate></item></channel></rss>`)
+		return rec.Result(), nil
+	})
+	handler := (app{rss: service}).handler()
+	request := httptest.NewRequest("POST", "/api/rss/sources", strings.NewReader(`{
+		"url": "https://php.example/tracker/rss.php?feed=dl\\&cat=6,1&amp;description&limit=50&passkey=fixture-secret"
+	}`))
+	request.Header.Set("Content-Type", "application/json")
+	added := httptest.NewRecorder()
+	handler.ServeHTTP(added, request)
+	if added.Code != http.StatusCreated || strings.Contains(added.Body.String(), "fixture-secret") {
+		t.Fatalf("feed add returned status %d or exposed a key", added.Code)
+	}
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/api/releases", nil))
+	var feed struct{ Items []rssRelease }
+	if err := json.Unmarshal(rec.Body.Bytes(), &feed); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || len(feed.Items) != 1 || feed.Items[0].Title != "Película (2026)" ||
+		feed.Items[0].URL != "https://php.example/tracker/details.php?id=127021" || strings.Contains(rec.Body.String(), "fixture-secret") {
+		t.Fatal("expected one decoded release with a credential-free tracker post link")
+	}
+}

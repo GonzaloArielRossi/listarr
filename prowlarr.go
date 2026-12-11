@@ -81,12 +81,20 @@ func (p *prowlarr) snapshot() prowlarrSettings {
 	return p.settings
 }
 
-func (p *prowlarr) getSettings(w http.ResponseWriter, _ *http.Request) {
+func (p *prowlarr) getSettings(w http.ResponseWriter, r *http.Request) {
 	settings := p.snapshot()
+	online := false
+	if settings.APIKey != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		defer cancel()
+		var status struct{ AppName string }
+		online = p.fetch(ctx, settings, "/api/v1/system/status", nil, &status) == nil && strings.EqualFold(status.AppName, "Prowlarr")
+	}
 	writeJSON(w, http.StatusOK, struct {
 		URL       string `json:"url"`
+		Online    bool   `json:"online"`
 		Connected bool   `json:"connected"`
-	}{settings.URL, settings.APIKey != ""})
+	}{settings.URL, online, settings.APIKey != ""})
 }
 
 func (p *prowlarr) setSettings(w http.ResponseWriter, r *http.Request) {
