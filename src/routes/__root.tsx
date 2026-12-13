@@ -1,0 +1,155 @@
+import type { QueryClient } from '@tanstack/react-query'
+import { TanStackDevtools } from '@tanstack/react-devtools'
+import {
+  createRootRouteWithContext,
+  HeadContent,
+  Outlet,
+  Scripts,
+} from '@tanstack/react-router'
+import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
+import { useStore } from '@tanstack/react-store'
+import { lazy, Suspense } from 'react'
+import { ConfirmModal } from '../components/ConfirmModal'
+import { Masthead } from '../components/Masthead'
+import { ToastViewport } from '../components/ui/ToastViewport'
+import TanStackQueryDevtools from '../integrations/tanstack-query/devtools'
+import { uiStore } from '../lib/ui-store'
+import appCss from '../styles.css?url'
+
+const TmdbLookupModal = lazy(() =>
+  import('../components/TmdbLookupModal').then((m) => ({ default: m.TmdbLookupModal })),
+)
+const ProwlarrSettingsModal = lazy(() =>
+  import('../components/ProwlarrSettingsModal').then((m) => ({
+    default: m.ProwlarrSettingsModal,
+  })),
+)
+const ProwlarrSearchModal = lazy(() =>
+  import('../components/ProwlarrSearchModal').then((m) => ({
+    default: m.ProwlarrSearchModal,
+  })),
+)
+const RssSettingsModal = lazy(() =>
+  import('../components/RssSettingsModal').then((m) => ({ default: m.RssSettingsModal })),
+)
+
+interface RouterContext {
+  queryClient: QueryClient
+}
+
+export const Route = createRootRouteWithContext<RouterContext>()({
+  head: () => ({
+    meta: [
+      { charSet: 'utf-8' },
+      { name: 'viewport', content: 'width=device-width, initial-scale=1' },
+      { name: 'color-scheme', content: 'dark' },
+      { title: 'Listarr' },
+    ],
+    links: [{ rel: 'stylesheet', href: appCss }],
+  }),
+  shellComponent: RootDocument,
+  component: RootLayout,
+  notFoundComponent: NotFoundView,
+})
+
+function RootDocument({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className="dark">
+      <head>
+        <HeadContent />
+      </head>
+      <body className="min-h-screen bg-canvas text-ink antialiased selection:bg-accent/30 selection:text-ink">
+        {children}
+        {import.meta.env.DEV ? (
+          <TanStackDevtools
+            config={{ position: 'bottom-right' }}
+            plugins={[
+              {
+                name: 'TanStack Router',
+                render: <TanStackRouterDevtoolsPanel />,
+              },
+              TanStackQueryDevtools,
+            ]}
+          />
+        ) : null}
+        <Scripts />
+      </body>
+    </html>
+  )
+}
+
+function LazyModals() {
+  const tmdbOpen = useStore(uiStore, (s) => s.tmdbLookupOpen)
+  const prowlarrSettingsOpen = useStore(uiStore, (s) => s.prowlarrSettingsOpen)
+  const prowlarrSearchOpen = useStore(uiStore, (s) => Boolean(s.prowlarrSearchTitle))
+  const rssOpen = useStore(uiStore, (s) => s.rssSettingsOpen)
+
+  return (
+    <Suspense fallback={null}>
+      {tmdbOpen ? <TmdbLookupModal /> : null}
+      {prowlarrSettingsOpen ? <ProwlarrSettingsModal /> : null}
+      {prowlarrSearchOpen ? <ProwlarrSearchModal /> : null}
+      {rssOpen ? <RssSettingsModal /> : null}
+    </Suspense>
+  )
+}
+
+function RootLayout() {
+  return (
+    <div className="flex min-h-screen flex-col">
+      <Masthead />
+
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <Outlet />
+      </main>
+
+      <footer aria-label="Credits" className="border-t border-white/[0.08] bg-canvas/60">
+        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-5 text-xs text-ink-muted sm:px-6 lg:px-8">
+          <a
+            href="https://www.themoviedb.org/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 opacity-85 transition-opacity hover:opacity-100"
+          >
+            <img src="/tmdb.svg" alt="TMDB" width={64} height={16} className="block h-4 w-auto" />
+          </a>
+          <p className="m-0">
+            This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming
+            availability provided by{' '}
+            <a
+              href="https://www.justwatch.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-ink-secondary underline-offset-2 hover:text-ink hover:underline"
+            >
+              JustWatch
+            </a>
+            .
+          </p>
+        </div>
+      </footer>
+
+      <LazyModals />
+      <ConfirmModal />
+      <ToastViewport />
+    </div>
+  )
+}
+
+function NotFoundView() {
+  return (
+    <div className="flex min-h-[50vh] flex-col items-center justify-center text-center">
+      <p className="font-mono text-xs font-semibold uppercase tracking-widest text-accent">404</p>
+      <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink">Page not found</h1>
+      <p className="mt-1.5 text-sm text-ink-muted">
+        The page you requested does not exist in Listarr.
+      </p>
+      <a
+        href="/"
+        className="mt-5 inline-flex h-10 items-center rounded-xl bg-accent px-4 text-sm font-semibold text-accent-ink no-underline transition-colors hover:bg-accent-hover"
+      >
+        Return to Wishlist
+      </a>
+    </div>
+  )
+}

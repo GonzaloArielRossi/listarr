@@ -1,0 +1,167 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme {
+  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* OLED Cinema Dark Design System Tokens */
+  --color-canvas: #08090c;
+  --color-surface: #111318;
+  --color-surface-elevated: #171a22;
+  --color-surface-hover: #1f232e;
+
+  --color-ink: #f8fafc;
+  --color-ink-secondary: #cbd5e1;
+  --color-ink-muted: #94a3b8;
+
+  --color-accent: #f5cf72;
+  --color-accent-hover: #ffe196;
+  --color-accent-ink: #171204;
+
+  --color-cinema: #e11d48;
+  --color-released-bg: #0f291e;
+  --color-released-border: #1e563d;
+  --color-released-ink: #86efac;
+
+  --color-theatrical-bg: #11233e;
+  --color-theatrical-border: #254b84;
+  --color-theatrical-ink: #93c5fd;
+
+  --color-upcoming-bg: #2c220e;
+  --color-upcoming-border: #6b4f18;
+  --color-upcoming-ink: #fde68a;
+
+  --color-danger-bg: #351518;
+  --color-danger-border: #7f2b31;
+  --color-danger-ink: #fca5a5;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    scrollbar-gutter: stable;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(245, 207, 114, 0.06), transparent 65%),
+      radial-gradient(ellipse 60% 35% at 85% 0%, rgba(225, 29, 72, 0.045), transparent 60%),
+      var(--color-canvas);
+    color: var(--color-ink);
+    line-height: 1.5;
+  }
+
+  button,
+  [role="button"],
+  select,
+  a {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Native <dialog> backdrop & reveal */
+dialog.listarr-dialog::backdrop {
+  background: rgba(4, 5, 8, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+dialog.listarr-dialog[open] {
+  animation: dialog-enter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.animate-status-pulse {
+  animation: status-pulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.listarr-dialog[open],
+  .animate-status-pulse {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Responsive poster card grid with exact 4/5/6 density support */
+.poster-grid {
+  --cols: 6;
+  --gap: 1rem;
+  --min-card: 10rem;
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(
+      max(min(100%, var(--min-card)), calc((100% + var(--gap)) / var(--cols) - var(--gap))),
+      1fr
+    )
+  );
+}
+
+.poster-grid[data-columns="4"] {
+  --cols: 4;
+}
+
+.poster-grid[data-columns="5"] {
+  --cols: 5;
+}
+
+.poster-grid[data-columns="6"] {
+  --cols: 6;
+}
+
+@media (max-width: 640px) {
+  .poster-grid {
+    --min-card: 8.5rem;
+    --gap: 0.75rem;
+  }
+}

@@ -2,10 +2,19 @@ services:
   listarr:
     build:
       context: .
-      target: live
-    image: film-wishlist:local
+      target: runtime
+    image: listarr:local
     container_name: listarr
     init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - FOWNER
     environment:
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       TMDB_REGION: ${TMDB_REGION:-AR}
@@ -14,7 +23,6 @@ services:
     ports:
       - "${WISHLIST_PORT:-8080}:8080"
     volumes:
-      - .:/src:ro
       - ./listarr-data:/data
     restart: unless-stopped
     networks:
