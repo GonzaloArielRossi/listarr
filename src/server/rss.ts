@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import path from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { XMLParser } from 'fast-xml-parser'
 import {
   TMDB_NUM_PATTERN,
@@ -11,10 +11,9 @@ import {
   type Title,
 } from '../types/media'
 import { CoalescingTTLCache, Semaphore } from './cache'
-import { getServerConfig } from './env'
+import { getDatabase } from './db'
 import { readBoundedBytes } from './security'
 import { fetchPublicFeed, parseSafeHttpUrl, type SafeFetchResult } from './ssrf'
-import { readJSONFile, withFileLock, writeJSONAtomic } from './storage'
 import { getTMDBClient, TMDBClient, TMDBError } from './tmdb'
 
 const RSS_INTERVAL_MS = 5 * 60 * 1000
@@ -70,7 +69,7 @@ const xmlParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
   textNodeName: '#text',
-  processEntities: false, // Prevents XXE & Billion Laughs XML entity expansion attacks
+  processEntities: false,
   trimValues: false,
   parseTagValue: false,
   parseAttributeValue: false,
@@ -358,7 +357,6 @@ export function extractTrackerPostUrl(base: URL, entry: NormalizedEntry): string
       continue
     }
 
-    // Keep only safe numeric post selectors, stripping all private feed credentials.
     const cleanParams = new URLSearchParams()
     for (const key of ['id', 'tid', 'torrent', 'torrentid', 'torrent_id', 'details']) {
       const val = q.get(key)
@@ -511,7 +509,10 @@ export function parseReleaseFromEntry(
 function decodeFeedBody(bytes: Uint8Array, contentType: string): string {
   const sniff = new TextDecoder('latin1').decode(bytes.subarray(0, 256))
   const xmlEncoding = sniff.match(/encoding=["']([^"']+)["']/i)?.[1]?.toLowerCase()
-  const headerCharset = contentType.match(/charset=([^;\s]+)/i)?.[1]?.toLowerCase().replace(/["']/g, '')
+  const headerCharset = contentType
+    .match(/charset=([^;\s]+)/i)?.[1]
+    ?.toLowerCase()
+    .replace(/["']/g, '')
   const charset = xmlEncoding || headerCharset || 'utf-8'
 
   if (['iso-8859-1', 'iso8859-1', 'latin1', 'latin-1', 'windows-1252'].includes(charset)) {
@@ -531,48 +532,46 @@ function releaseTitleMetadata(item: Title | undefined): RSSTitleMetadata {
 }
 
 export class RSSService {
-  private loaded = false
-  private feeds: FeedState[] = []
+  private readonly states = new Map<string, FeedState>()
   private readonly titleMetadataCache = new CoalescingTTLCache<RSSTitleMetadata>(3000)
   private readonly metadataSemaphore = new Semaphore(6)
 
   constructor(
-    private readonly filePath: string,
+    private readonly db: DatabaseSync,
     private readonly tmdb: TMDBClient,
     private readonly fetchFeedFn: FeedFetcher = fetchPublicFeed,
   ) {}
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    const sources = await readJSONFile<RSSSource[]>(this.filePath, [])
-    const valid: FeedState[] = []
-    for (const source of Array.isArray(sources) ? sources : []) {
-      if (!source || !parseSafeHttpUrl(source.url)) {
-        throw new Error('Invalid saved RSS URL in rss.json')
-      }
-      valid.push({
-        source,
-        checkedAt: 0,
-        failed: false,
-        items: [],
-        inflight: null,
-      })
+  private loadSourcesFromDb(): RSSSource[] {
+    const rows = this.db
+      .prepare('SELECT id, name, url FROM rss_sources ORDER BY created_at ASC')
+      .all() as Array<{ id: string; name: string; url: string }>
+    return rows.map((r) => ({ id: String(r.id), name: String(r.name), url: String(r.url) }))
+  }
+
+  private syncedFeeds(): FeedState[] {
+    const sources = this.loadSourcesFromDb()
+    const validIds = new Set(sources.map((s) => s.id))
+    for (const id of this.states.keys()) {
+      if (!validIds.has(id)) this.states.delete(id)
     }
-    this.feeds = valid
-    this.loaded = true
+
+    const result: FeedState[] = []
+    for (const source of sources) {
+      let state = this.states.get(source.id)
+      if (!state) {
+        state = { source, checkedAt: 0, failed: false, items: [], inflight: null }
+        this.states.set(source.id, state)
+      } else {
+        state.source = source
+      }
+      result.push(state)
+    }
+    return result
   }
 
-  private async persistFeeds(next: FeedState[]): Promise<void> {
-    const sources = next.map((f) => f.source)
-    await writeJSONAtomic(this.filePath, sources)
-    this.feeds = next
-  }
-
-  async listSources(): Promise<PublicRSSSource[]> {
-    return withFileLock(this.filePath, async () => {
-      await this.ensureLoaded()
-      return this.feeds.map((f) => publicRSSSource(f.source))
-    })
+  listSources(): PublicRSSSource[] {
+    return this.loadSourcesFromDb().map(publicRSSSource)
   }
 
   async fetchFeedItems(source: RSSSource, signal?: AbortSignal): Promise<RSSRelease[]> {
@@ -641,7 +640,6 @@ export class RSSService {
         400,
       )
     }
-    // Preserve exact tracker query while cleaning escaped ampersands from pasted URLs
     const cleanSearch = u.search.replaceAll('\\&', '&').replaceAll('&amp;', '&')
     u.search = cleanSearch
     u.hash = ''
@@ -663,36 +661,38 @@ export class RSSService {
       )
     }
 
-    const state: FeedState = {
+    const existing = this.db
+      .prepare('SELECT id FROM rss_sources WHERE url = ?')
+      .get(source.url)
+    if (existing) {
+      throw new RSSError('This feed is already configured.', 409)
+    }
+
+    const countRow = this.db
+      .prepare('SELECT COUNT(*) AS count FROM rss_sources')
+      .get() as { count: number }
+    if (Number(countRow.count) >= MAX_RSS_SOURCES) {
+      throw new RSSError('You can configure up to 12 feeds.', 400)
+    }
+
+    this.db
+      .prepare('INSERT INTO rss_sources (id, name, url, created_at) VALUES (?, ?, ?, ?)')
+      .run(source.id, source.name, source.url, new Date().toISOString())
+
+    this.states.set(source.id, {
       source,
       checkedAt: Date.now(),
       failed: false,
       items,
       inflight: null,
-    }
-
-    await withFileLock(this.filePath, async () => {
-      await this.ensureLoaded()
-      if (this.feeds.some((f) => f.source.url === source.url)) {
-        throw new RSSError('This feed is already configured.', 409)
-      }
-      if (this.feeds.length >= MAX_RSS_SOURCES) {
-        throw new RSSError('You can configure up to 12 feeds.', 400)
-      }
-      await this.persistFeeds([...this.feeds, state])
     })
 
     return publicRSSSource(source)
   }
 
-  async deleteSource(id: string): Promise<void> {
-    await withFileLock(this.filePath, async () => {
-      await this.ensureLoaded()
-      const next = this.feeds.filter((f) => f.source.id !== id)
-      if (next.length !== this.feeds.length) {
-        await this.persistFeeds(next)
-      }
-    })
+  deleteSource(id: string): void {
+    this.db.prepare('DELETE FROM rss_sources WHERE id = ?').run(id)
+    this.states.delete(id)
   }
 
   private async refreshFeed(feed: FeedState, signal?: AbortSignal): Promise<void> {
@@ -724,14 +724,10 @@ export class RSSService {
   }
 
   async getReleases(signal?: AbortSignal): Promise<RSSReleasesResponse> {
-    const snapshot = await withFileLock(this.filePath, async () => {
-      await this.ensureLoaded()
-      return [...this.feeds]
-    })
+    const feeds = this.syncedFeeds()
+    await Promise.all(feeds.map((feed) => this.refreshFeed(feed, signal)))
 
-    await Promise.all(snapshot.map((feed) => this.refreshFeed(feed, signal)))
-
-    const latest = await withFileLock(this.filePath, async () => [...this.feeds])
+    const latest = this.syncedFeeds()
     const sources: PublicRSSSource[] = []
     const failed: string[] = []
     const items: RSSRelease[] = []
@@ -757,15 +753,14 @@ export class RSSService {
     return { items, sources, failed }
   }
 
-  /** Exposed for tests to simulate stale feed refresh behavior. */
   resetCheckedTimestampsForTests() {
-    for (const feed of this.feeds) {
+    for (const feed of this.states.values()) {
       feed.checkedAt = 0
     }
   }
 
   private findCachedRelease(id: string): RSSRelease | undefined {
-    for (const feed of this.feeds) {
+    for (const feed of this.syncedFeeds()) {
       const found = feed.items.find((item) => item.id === id)
       if (found) return found
     }
@@ -835,7 +830,6 @@ export class RSSService {
   }
 
   async getReleasePoster(id: string, signal?: AbortSignal): Promise<RSSTitleMetadata> {
-    await this.ensureLoaded()
     const item = this.findCachedRelease(id)
     if (!item) {
       throw new RSSError('This release is no longer in the feed.', 404)
@@ -875,12 +869,11 @@ let defaultRSS: RSSService | null = null
 
 export function getRSSService(): RSSService {
   if (!defaultRSS) {
-    const { dataDir } = getServerConfig()
-    defaultRSS = new RSSService(path.join(dataDir, 'rss.json'), getTMDBClient())
+    defaultRSS = new RSSService(getDatabase(), getTMDBClient())
   }
   return defaultRSS
 }
 
-export function resetRSSServiceForTests() {
+export function resetRSSServiceForTests(): void {
   defaultRSS = null
 }

@@ -24,6 +24,8 @@ export interface UIState {
   prowlarrPendingTitle: Title | null
   prowlarrSearchTitle: Title | null
   rssSettingsOpen: boolean
+  usersModalOpen: boolean
+  accountModalOpen: boolean
   confirmDialog: ConfirmDialogState | null
   wishlistColumns: GridColumns
   wishlistViewMode: WishlistViewMode
@@ -55,6 +57,8 @@ export const uiStore = new Store<UIState>({
   prowlarrPendingTitle: null,
   prowlarrSearchTitle: null,
   rssSettingsOpen: false,
+  usersModalOpen: false,
+  accountModalOpen: false,
   confirmDialog: null,
   wishlistColumns: 6,
   wishlistViewMode: 'grid',
@@ -155,6 +159,22 @@ export function openRssSettings() {
 
 export function closeRssSettings() {
   uiStore.setState((prev) => ({ ...prev, rssSettingsOpen: false }))
+}
+
+export function openUsersModal() {
+  uiStore.setState((prev) => ({ ...prev, usersModalOpen: true }))
+}
+
+export function closeUsersModal() {
+  uiStore.setState((prev) => ({ ...prev, usersModalOpen: false }))
+}
+
+export function openAccountModal() {
+  uiStore.setState((prev) => ({ ...prev, accountModalOpen: true }))
+}
+
+export function closeAccountModal() {
+  uiStore.setState((prev) => ({ ...prev, accountModalOpen: false }))
 }
 
 export function openConfirmDialog(dialog: ConfirmDialogState) {

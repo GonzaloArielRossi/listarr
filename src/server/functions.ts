@@ -9,22 +9,140 @@ import {
   releaseYear,
 } from '../lib/format'
 import {
+  newPasswordSchema,
+  usernameSchema,
+  userRoleSchema,
+  type ManagedUser,
+  type PublicUser,
+} from '../types/auth'
+import {
   IMDB_PATTERN,
   mediaKindSchema,
   tmdbIdSchema,
   type ReleasesPageResponse,
   type WishlistPageResponse,
 } from '../types/media'
+import {
+  clearSessionCookie,
+  getAuthService,
+  getClientKeyFromRequest,
+  getCurrentUserFromSession,
+  getSessionTokenFromCookie,
+  requireAdminUser,
+  requireAuthUser,
+  setSessionCookie,
+} from './auth'
 import { getServerConfig } from './env'
 import { getLibraryStore, hasCompleteMetadata } from './library'
 import { getProwlarrService } from './prowlarr'
 import { getRSSService } from './rss'
 import { getTMDBClient } from './tmdb'
 
-// ── Wishlist ────────────────────────────────────────────────────────────────
+// ── Authentication & User Management ────────────────────────────────────────
+
+export const getCurrentUserFn = createServerFn({ method: 'GET' }).handler(
+  async (): Promise<PublicUser | null> => {
+    return getCurrentUserFromSession()
+  },
+)
+
+export const loginFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      username: z.string().trim().min(1, 'Enter your username.').max(64),
+      password: z.string().min(1, 'Enter your password.').max(128),
+    }),
+  )
+  .handler(async ({ data }): Promise<PublicUser> => {
+    const clientKey = getClientKeyFromRequest()
+    const { user, token } = getAuthService().login(data.username, data.password, clientKey)
+    setSessionCookie(token)
+    return user
+  })
+
+export const logoutFn = createServerFn({ method: 'POST' }).handler(async () => {
+  const token = getSessionTokenFromCookie()
+  getAuthService().logout(token)
+  clearSessionCookie()
+  return { ok: true }
+})
+
+export const changeOwnPasswordFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      currentPassword: z.string().min(1, 'Enter your current password.').max(128),
+      newPassword: newPasswordSchema,
+    }),
+  )
+  .handler(async ({ data }) => {
+    const user = requireAuthUser()
+    const token = getSessionTokenFromCookie()
+    getAuthService().changeOwnPassword(user.id, data.currentPassword, data.newPassword, token)
+    return { ok: true }
+  })
+
+export const listUsersFn = createServerFn({ method: 'GET' }).handler(
+  async (): Promise<ManagedUser[]> => {
+    requireAdminUser()
+    return getAuthService().listUsers()
+  },
+)
+
+export const createUserFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      username: usernameSchema,
+      password: newPasswordSchema,
+      role: userRoleSchema.default('user'),
+    }),
+  )
+  .handler(async ({ data }): Promise<ManagedUser> => {
+    requireAdminUser()
+    return getAuthService().createUser(data)
+  })
+
+export const updateUserRoleFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      userId: z.coerce.number().int().min(1),
+      role: userRoleSchema,
+    }),
+  )
+  .handler(async ({ data }): Promise<PublicUser> => {
+    const admin = requireAdminUser()
+    return getAuthService().updateUserRole(admin.id, data.userId, data.role)
+  })
+
+export const resetUserPasswordFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      userId: z.coerce.number().int().min(1),
+      newPassword: newPasswordSchema,
+    }),
+  )
+  .handler(async ({ data }) => {
+    requireAdminUser()
+    getAuthService().resetUserPassword(data.userId, data.newPassword)
+    return { ok: true }
+  })
+
+export const deleteUserFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      userId: z.coerce.number().int().min(1),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const admin = requireAdminUser()
+    getAuthService().deleteUser(admin.id, data.userId)
+    return { ok: true }
+  })
+
+// ── Wishlist (Per-User Scoped) ──────────────────────────────────────────────
 
 export const getWishlistFn = createServerFn({ method: 'GET' }).handler(async () => {
-  return getLibraryStore().snapshot()
+  const user = requireAuthUser()
+  return getLibraryStore().snapshot(user.id)
 })
 
 export const getWishlistPageFn = createServerFn({ method: 'GET' })
@@ -39,7 +157,8 @@ export const getWishlistPageFn = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ data }): Promise<WishlistPageResponse> => {
-    const all = await getLibraryStore().snapshot()
+    const user = requireAuthUser()
+    const all = getLibraryStore().snapshot(user.id)
     const movieCount = all.filter((t) => t.media_type === 'movie').length
     const tvCount = all.length - movieCount
 
@@ -67,7 +186,8 @@ export const getWishlistPageFn = createServerFn({ method: 'GET' })
     }
 
     const slice = filtered.slice(data.cursor, data.cursor + data.limit)
-    const nextCursor = data.cursor + slice.length < filtered.length ? data.cursor + slice.length : null
+    const nextCursor =
+      data.cursor + slice.length < filtered.length ? data.cursor + slice.length : null
 
     return {
       items: slice,
@@ -88,15 +208,16 @@ export const addTitleFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
+    const user = requireAuthUser()
     const library = getLibraryStore()
-    const current = await library.find(data.media_type, data.id)
+    const current = library.find(user.id, data.media_type, data.id)
     if (current && !current.trashed) {
       return { title: current, added: false }
     }
     const item = current
       ? current
       : await getTMDBClient().details(data.media_type, data.id)
-    return library.add(item)
+    return library.add(user.id, item)
   })
 
 export const deleteTitleFn = createServerFn({ method: 'POST' })
@@ -107,7 +228,8 @@ export const deleteTitleFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
-    await getLibraryStore().remove(data.media_type, data.id)
+    const user = requireAuthUser()
+    getLibraryStore().remove(user.id, data.media_type, data.id)
     return { ok: true }
   })
 
@@ -119,8 +241,9 @@ export const getTitleMetadataFn = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ data }) => {
+    const user = requireAuthUser()
     const library = getLibraryStore()
-    const item = await library.find(data.kind, data.id)
+    const item = library.find(user.id, data.kind, data.id)
     if (!item || item.trashed) {
       throw new Error('This title is no longer in the library.')
     }
@@ -128,7 +251,7 @@ export const getTitleMetadataFn = createServerFn({ method: 'GET' })
       return item
     }
     const details = await getTMDBClient().details(item.media_type, item.id)
-    const { title, found } = await library.fillMetadata(details)
+    const { title, found } = library.fillMetadata(user.id, details)
     if (!found) {
       throw new Error('This title is no longer in the library.')
     }
@@ -143,8 +266,9 @@ export const getTitleAvailabilityFn = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ data }) => {
+    const user = requireAuthUser()
     const library = getLibraryStore()
-    const item = await library.find(data.kind, data.id)
+    const item = library.find(user.id, data.kind, data.id)
     if (!item || item.trashed) {
       throw new Error('This title is no longer in the library.')
     }
@@ -167,10 +291,11 @@ export const getBatchAvailabilityFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
+    const user = requireAuthUser()
     const library = getLibraryStore()
     const allowed: Array<{ kind: 'movie' | 'tv'; id: number }> = []
     for (const entry of data.items) {
-      const found = await library.find(entry.kind, entry.id)
+      const found = library.find(user.id, entry.kind, entry.id)
       if (found && !found.trashed) {
         allowed.push(entry)
       }
@@ -187,8 +312,9 @@ export const getTitleDetailsFn = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ data }) => {
+    const user = requireAuthUser()
     const library = getLibraryStore()
-    const item = await library.find(data.kind, data.id)
+    const item = library.find(user.id, data.kind, data.id)
     if (!item || item.trashed) {
       throw new Error('This title is no longer in the library.')
     }
@@ -203,8 +329,9 @@ export const getTitleFilmAffinityFn = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ data }) => {
+    const user = requireAuthUser()
     const library = getLibraryStore()
-    const item = await library.find(data.kind, data.id)
+    const item = library.find(user.id, data.kind, data.id)
     if (!item || item.trashed) {
       throw new Error('This title is no longer in the library.')
     }
@@ -242,12 +369,14 @@ export const searchTmdbFn = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ data }) => {
+    requireAuthUser()
     return getTMDBClient().search(data.q, data.page)
   })
 
 // ── Prowlarr ────────────────────────────────────────────────────────────────
 
 export const getProwlarrSettingsFn = createServerFn({ method: 'GET' }).handler(async () => {
+  requireAuthUser()
   return getProwlarrService().getPublicSettings()
 })
 
@@ -259,6 +388,7 @@ export const saveProwlarrSettingsFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
+    requireAdminUser()
     return getProwlarrService().saveSettings(data)
   })
 
@@ -275,6 +405,7 @@ export const searchProwlarrFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
+    requireAuthUser()
     return getProwlarrService().searchTracker({
       kind: data.kind,
       query: data.q,
@@ -289,6 +420,7 @@ export const searchProwlarrFn = createServerFn({ method: 'POST' })
 // ── RSS Releases ────────────────────────────────────────────────────────────
 
 export const listRssSourcesFn = createServerFn({ method: 'GET' }).handler(async () => {
+  requireAuthUser()
   return getRSSService().listSources()
 })
 
@@ -300,6 +432,7 @@ export const addRssSourceFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
+    requireAdminUser()
     return getRSSService().addSource(data)
   })
 
@@ -310,11 +443,13 @@ export const deleteRssSourceFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
-    await getRSSService().deleteSource(data.id)
+    requireAdminUser()
+    getRSSService().deleteSource(data.id)
     return { ok: true }
   })
 
 export const getReleasesFn = createServerFn({ method: 'GET' }).handler(async () => {
+  requireAuthUser()
   return getRSSService().getReleases()
 })
 
@@ -329,9 +464,10 @@ export const getReleasesPageFn = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ data }): Promise<ReleasesPageResponse> => {
+    const user = requireAuthUser()
     const [feedData, saved] = await Promise.all([
       getRSSService().getReleases(),
-      getLibraryStore().snapshot(),
+      Promise.resolve(getLibraryStore().snapshot(user.id)),
     ])
 
     const trackers = Array.from(new Set(feedData.sources.map((s) => s.name))).sort((a, b) =>
@@ -372,6 +508,7 @@ export const getReleasePosterFn = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ data }) => {
+    requireAuthUser()
     return getRSSService().getReleasePoster(data.id)
   })
 
@@ -382,6 +519,7 @@ export const getBatchReleasePostersFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
+    requireAuthUser()
     const rss = getRSSService()
     const entries = await Promise.all(
       data.ids.map(async (id) => {

@@ -12,6 +12,7 @@ export const CONTENT_SECURITY_POLICY = [
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
   "img-src 'self' https://image.tmdb.org data:",
+  "manifest-src 'self'",
   "connect-src 'self'",
   "frame-ancestors 'none'",
   "form-action 'self'",

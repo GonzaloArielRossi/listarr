@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useStore } from '@tanstack/react-store'
 import { Film, LayoutGrid, List, Plus, RotateCcw, Search } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
@@ -8,6 +8,7 @@ import { InfiniteScrollSentinel } from '../components/ui/InfiniteScrollSentinel'
 import { WishlistCard } from '../components/WishlistCard'
 import { languageName, matchesWishlist, titleKey } from '../lib/format'
 import {
+  currentUserQueryOptions,
   queryKeys,
   releasesQueryOptions,
   wishlistInfiniteQueryOptions,
@@ -34,6 +35,12 @@ const wishlistSearchSchema = z.object({
 
 export const Route = createFileRoute('/')({
   validateSearch: wishlistSearchSchema,
+  beforeLoad: async ({ context, location }) => {
+    const user = await context.queryClient.ensureQueryData(currentUserQueryOptions())
+    if (!user) {
+      throw redirect({ to: '/login', search: { redirect: location.href } })
+    }
+  },
   loaderDeps: ({ search }) => search,
   loader: ({ context, deps }) =>
     context.queryClient.ensureInfiniteQueryData(wishlistInfiniteQueryOptions(deps)),

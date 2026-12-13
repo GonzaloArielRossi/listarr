@@ -15,7 +15,14 @@ done
 # Docker can create the host bind directory as root on the first start.
 mkdir -p "$DATA_DIR"
 chown -h "$uid:$gid" "$DATA_DIR"
-for file in "$DATA_DIR/wishlist.json" "$DATA_DIR/prowlarr.json" "$DATA_DIR/rss.json"; do
+for file in \
+    "$DATA_DIR/listarr.db" \
+    "$DATA_DIR/listarr.db-wal" \
+    "$DATA_DIR/listarr.db-shm" \
+    "$DATA_DIR/wishlist.json" \
+    "$DATA_DIR/prowlarr.json" \
+    "$DATA_DIR/rss.json"
+do
     if [ -L "$file" ]; then
         echo "Listarr data files must not be symlinks." >&2
         exit 1

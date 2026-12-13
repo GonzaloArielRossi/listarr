@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, Link, redirect, useNavigate } from '@tanstack/react-router'
 import {
   AlertCircle,
   ArrowLeft,
@@ -35,6 +35,7 @@ import {
   validImdbId,
 } from '../lib/format'
 import {
+  currentUserQueryOptions,
   prowlarrSettingsQueryOptions,
   queryKeys,
   titleAvailabilityQueryOptions,
@@ -70,6 +71,12 @@ function parseTitleParams(kind: string, id: string): { kind: MediaKind; id: numb
 }
 
 export const Route = createFileRoute('/title/$kind/$id')({
+  beforeLoad: async ({ context, location }) => {
+    const user = await context.queryClient.ensureQueryData(currentUserQueryOptions())
+    if (!user) {
+      throw redirect({ to: '/login', search: { redirect: location.href } })
+    }
+  },
   loader: async ({ context, params }) => {
     const parsed = parseTitleParams(params.kind, params.id)
     if (!parsed) return null
@@ -95,8 +102,10 @@ function TitleDetailPage() {
   const [showAllCast, setShowAllCast] = useState(false)
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null)
 
+  const { data: me } = useQuery(currentUserQueryOptions())
   const { data: wishlist = [] } = useQuery(wishlistQueryOptions())
   const { data: prowlarr } = useQuery(prowlarrSettingsQueryOptions())
+  const isAdmin = me?.role === 'admin'
 
   const savedItem = useMemo(
     () =>
@@ -225,8 +234,10 @@ function TitleDetailPage() {
     if (!item) return
     if (prowlarr?.connected) {
       openProwlarrSearch(item)
-    } else {
+    } else if (isAdmin) {
       openProwlarrSettings(item)
+    } else {
+      pushToast('Prowlarr is not connected yet. Ask an admin to configure it.', 'info')
     }
   }
 

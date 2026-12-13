@@ -1,5 +1,6 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import {
+  getCurrentUserFn,
   getProwlarrSettingsFn,
   getReleasePosterFn,
   getReleasesFn,
@@ -11,6 +12,7 @@ import {
   getWishlistFn,
   getWishlistPageFn,
   listRssSourcesFn,
+  listUsersFn,
   searchProwlarrFn,
   searchTmdbFn,
 } from '../server/functions'
@@ -20,6 +22,8 @@ export const WISHLIST_PAGE_SIZE = 24
 export const RELEASES_PAGE_SIZE = 24
 
 export const queryKeys = {
+  currentUser: ['auth', 'me'] as const,
+  users: ['auth', 'users'] as const,
   wishlist: ['wishlist'] as const,
   wishlistPages: (filters: {
     q?: string
@@ -51,6 +55,21 @@ export const queryKeys = {
   }) => ['rss', 'releases-pages', filters] as const,
   releasePoster: (id: string) => ['rss', 'poster', id] as const,
 }
+
+export const currentUserQueryOptions = () =>
+  queryOptions({
+    queryKey: queryKeys.currentUser,
+    queryFn: () => getCurrentUserFn(),
+    staleTime: 60_000,
+    retry: 0,
+  })
+
+export const usersListQueryOptions = () =>
+  queryOptions({
+    queryKey: queryKeys.users,
+    queryFn: () => listUsersFn(),
+    staleTime: 30_000,
+  })
 
 export const wishlistQueryOptions = () =>
   queryOptions({

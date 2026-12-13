@@ -5,6 +5,7 @@ import {
   HeadContent,
   Outlet,
   Scripts,
+  useRouterState,
 } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { useStore } from '@tanstack/react-store'
@@ -33,6 +34,12 @@ const ProwlarrSearchModal = lazy(() =>
 const RssSettingsModal = lazy(() =>
   import('../components/RssSettingsModal').then((m) => ({ default: m.RssSettingsModal })),
 )
+const UsersModal = lazy(() =>
+  import('../components/UsersModal').then((m) => ({ default: m.UsersModal })),
+)
+const AccountModal = lazy(() =>
+  import('../components/AccountModal').then((m) => ({ default: m.AccountModal })),
+)
 
 interface RouterContext {
   queryClient: QueryClient
@@ -44,9 +51,17 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { name: 'color-scheme', content: 'dark' },
+      { name: 'theme-color', content: '#09090b' },
       { title: 'Listarr' },
     ],
-    links: [{ rel: 'stylesheet', href: appCss }],
+    links: [
+      { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+      { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32x32.png' },
+      { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
+      { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png' },
+      { rel: 'manifest', href: '/site.webmanifest' },
+      { rel: 'stylesheet', href: appCss },
+    ],
   }),
   shellComponent: RootDocument,
   component: RootLayout,
@@ -84,6 +99,8 @@ function LazyModals() {
   const prowlarrSettingsOpen = useStore(uiStore, (s) => s.prowlarrSettingsOpen)
   const prowlarrSearchOpen = useStore(uiStore, (s) => Boolean(s.prowlarrSearchTitle))
   const rssOpen = useStore(uiStore, (s) => s.rssSettingsOpen)
+  const usersOpen = useStore(uiStore, (s) => s.usersModalOpen)
+  const accountOpen = useStore(uiStore, (s) => s.accountModalOpen)
 
   return (
     <Suspense fallback={null}>
@@ -91,11 +108,23 @@ function LazyModals() {
       {prowlarrSettingsOpen ? <ProwlarrSettingsModal /> : null}
       {prowlarrSearchOpen ? <ProwlarrSearchModal /> : null}
       {rssOpen ? <RssSettingsModal /> : null}
+      {usersOpen ? <UsersModal /> : null}
+      {accountOpen ? <AccountModal /> : null}
     </Suspense>
   )
 }
 
 function RootLayout() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  if (pathname === '/login') {
+    return (
+      <>
+        <Outlet />
+        <ToastViewport />
+      </>
+    )
+  }
+
   return (
     <div className="flex min-h-screen flex-col">
       <Masthead />

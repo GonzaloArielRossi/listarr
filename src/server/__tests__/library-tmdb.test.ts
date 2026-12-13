@@ -2,6 +2,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { AuthService } from '../auth'
+import { openDatabase } from '../db'
 import { LibraryStore } from '../library'
 import { TMDBClient, type FetchLike } from '../tmdb'
 
@@ -248,18 +250,28 @@ describe('LibraryStore and TMDBClient', () => {
     })
   })
 
-  it('persists titles, backfills legacy metadata, preserves archived items, and rejects symlinks', async () => {
+  it('migrates legacy wishlist.json into SQLite, isolates users, backfills metadata, preserves archived items, and rejects symlinks', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'listarr-lib-'))
-    const filePath = path.join(tmpDir, 'wishlist.json')
+    const legacyPath = path.join(tmpDir, 'wishlist.json')
+    const dbPath = path.join(tmpDir, 'listarr.db')
     const legacy = [
       { id: 42, media_type: 'movie', imdb_id: 'tt9999942', poster_path: '/legacy.jpg' },
       { id: 42, media_type: 'tv', origin_country: ['FR'] },
       { id: 45, media_type: 'movie' },
       { id: 46, media_type: 'movie', trashed: true },
     ]
-    await fs.writeFile(filePath, JSON.stringify(legacy), { mode: 0o600 })
+    await fs.writeFile(legacyPath, JSON.stringify(legacy), { mode: 0o600 })
 
-    const store = new LibraryStore(filePath)
+    const db = openDatabase(dbPath, tmpDir)
+    const auth = new AuthService(db)
+    const admin = auth.listUsers()[0]!
+    const secondUser = auth.createUser({
+      username: 'alice',
+      password: 'password123',
+      role: 'user',
+    })
+
+    const store = new LibraryStore(db)
     const client = new TMDBClient('https://tmdb.test', 'test-key', createFakeTMDBFetch())
 
     for (const [kind, id] of [
@@ -268,36 +280,54 @@ describe('LibraryStore and TMDBClient', () => {
       ['movie', 45],
     ] as const) {
       const details = await client.details(kind, id)
-      await store.fillMetadata(details)
+      await store.fillMetadata(admin.id, details)
     }
 
-    const reopened = new LibraryStore(filePath)
-    const visible = await reopened.snapshot()
+    // Second user has an isolated wishlist
+    expect(await store.snapshot(secondUser.id)).toEqual([])
+    await store.add(secondUser.id, {
+      id: 45,
+      media_type: 'movie',
+      title: 'Indigo',
+      original_title: 'Indigo',
+      release_date: '',
+      status: '',
+      original_language: 'es',
+      poster_path: '',
+      imdb_id: '',
+      origin_country: ['ES'],
+    })
+    expect(await store.snapshot(secondUser.id)).toHaveLength(1)
+    db.close()
+
+    const reopenedDb = openDatabase(dbPath, tmpDir)
+    const reopened = new LibraryStore(reopenedDb)
+    const visible = await reopened.snapshot(admin.id)
     expect(visible).toHaveLength(3)
 
-    const movie = await reopened.find('movie', 42)
+    const movie = await reopened.find(admin.id, 'movie', 42)
     expect(movie?.origin_country).toEqual(['CA', 'US'])
     expect(movie?.imdb_id).toBe('tt9999942')
     expect(movie?.poster_path).toBe('/legacy.jpg')
     expect(movie?.release_date).toBe('2024-08-02')
 
-    const show = await reopened.find('tv', 42)
+    const show = await reopened.find(admin.id, 'tv', 42)
     expect(show?.tvdb_id).toBe(12345)
     expect(show?.imdb_id).toBe('tt2000042')
 
-    const archived = await reopened.find('movie', 46)
+    const archived = await reopened.find(admin.id, 'movie', 46)
     expect(archived?.trashed).toBe(true)
 
     // Delete TV show does not affect movie with same ID
-    await reopened.remove('tv', 42)
-    expect(await reopened.find('tv', 42)).toBeUndefined()
-    expect(await reopened.find('movie', 42)).toBeDefined()
+    await reopened.remove(admin.id, 'tv', 42)
+    expect(await reopened.find(admin.id, 'tv', 42)).toBeUndefined()
+    expect(await reopened.find(admin.id, 'movie', 42)).toBeDefined()
+    reopenedDb.close()
 
-    // Symlink rejection test
-    const symlinkPath = path.join(tmpDir, 'evil.json')
-    await fs.symlink(filePath, symlinkPath)
-    const evilStore = new LibraryStore(symlinkPath)
-    await expect(evilStore.snapshot()).rejects.toThrow(/symlink/i)
+    // Symlink rejection test on SQLite database file
+    const symlinkPath = path.join(tmpDir, 'evil.db')
+    await fs.symlink(dbPath, symlinkPath)
+    expect(() => openDatabase(symlinkPath)).toThrow(/symlink/i)
   })
 
   it('loads full details with aggregate credits and FilmAffinity Wikidata IDs', async () => {

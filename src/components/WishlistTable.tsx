@@ -11,8 +11,8 @@ import {
 import { ArrowDown, ArrowUp, ArrowUpDown, Radio, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { displayTitle, languageName, releaseYear, titleKey, validCountries } from '../lib/format'
-import { prowlarrSettingsQueryOptions } from '../lib/query-options'
-import { openProwlarrSearch, openProwlarrSettings } from '../lib/ui-store'
+import { currentUserQueryOptions, prowlarrSettingsQueryOptions } from '../lib/query-options'
+import { openProwlarrSearch, openProwlarrSettings, pushToast } from '../lib/ui-store'
 import type { Title } from '../types/media'
 import { Poster } from './ui/Poster'
 
@@ -36,7 +36,9 @@ export function WishlistTable({ items, inFeedKeys }: WishlistTableProps) {
   'use no memo'
 
   const [sorting, setSorting] = useState<SortingState>([])
+  const { data: me } = useQuery(currentUserQueryOptions())
   const { data: prowlarr } = useQuery(prowlarrSettingsQueryOptions())
+  const isAdmin = me?.role === 'admin'
 
   const data = useMemo<RowData[]>(
     () =>
@@ -137,8 +139,10 @@ export function WishlistTable({ items, inFeedKeys }: WishlistTableProps) {
                 onClick={() => {
                   if (prowlarr?.connected) {
                     openProwlarrSearch(item)
-                  } else {
+                  } else if (isAdmin) {
                     openProwlarrSettings(item)
+                  } else {
+                    pushToast('Prowlarr is not connected yet. Ask an admin to configure it.', 'info')
                   }
                 }}
                 aria-label={`Search Prowlarr for ${displayTitle(item)}`}
@@ -152,7 +156,7 @@ export function WishlistTable({ items, inFeedKeys }: WishlistTableProps) {
         },
       }),
     ],
-    [prowlarr?.connected],
+    [prowlarr?.connected, isAdmin],
   )
 
   const table = useReactTable({

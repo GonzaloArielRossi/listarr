@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { openDatabase } from '../db'
 import { RSSService, type FeedFetcher } from '../rss'
 import {
   applySecurityHeaders,
@@ -116,7 +117,8 @@ describe('SSRF & Security primitives', () => {
 describe('RSSService', () => {
   it('aggregates UNIT3D, Atom, and legacy ISO-8859-1 PHP feeds while stripping all secrets', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'listarr-rss-'))
-    const filePath = path.join(tmpDir, 'rss.json')
+    const dbPath = path.join(tmpDir, 'listarr.db')
+    const db = openDatabase(dbPath)
 
     let failUnit = false
     const fakeFeedFetch: FeedFetcher = async (rawUrl) => {
@@ -170,7 +172,7 @@ describe('RSSService', () => {
       return new Response('', { status: 404 })
     })
 
-    const service = new RSSService(filePath, tmdb, fakeFeedFetch)
+    const service = new RSSService(db, tmdb, fakeFeedFetch)
     const unitSource = await service.addSource({
       name: 'Unit',
       url: 'https://unit.example/tracker/rss/1.private-rss-key',
@@ -189,7 +191,7 @@ describe('RSSService', () => {
       service.addSource({ url: 'https://unit.example/tracker/rss/1.private-rss-key' }),
     ).rejects.toThrow(/already configured/i)
 
-    const stat = await fs.stat(filePath)
+    const stat = await fs.stat(dbPath)
     expect(stat.mode & 0o777).toBe(0o600)
 
     const aggregated = await service.getReleases()
@@ -231,5 +233,27 @@ describe('RSSService', () => {
     // Deleting feed removes its releases
     await service.deleteSource(unitSource.id)
     await expect(service.getReleasePoster(unitItem.id)).rejects.toThrow(/no longer in the feed/i)
+    db.close()
+  })
+
+  it('migrates legacy rss.json into SQLite on first open', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'listarr-rss-legacy-'))
+    await fs.writeFile(
+      path.join(tmpDir, 'rss.json'),
+      JSON.stringify([
+        { id: 'feed1', name: 'Unit', url: 'https://unit.example/rss/1.secret-token' },
+      ]),
+      { mode: 0o600 },
+    )
+    const db = openDatabase(path.join(tmpDir, 'listarr.db'), tmpDir)
+    const tmdb = new TMDBClient('https://tmdb.test', 'test-key', async () => new Response('', { status: 404 }))
+    const service = new RSSService(db, tmdb, async (rawUrl) => ({
+      response: new Response(UNIT_RSS, { status: 200 }),
+      finalUrl: new URL(rawUrl),
+    }))
+    const aggregated = await service.getReleases()
+    expect(aggregated.sources).toEqual([{ id: 'feed1', name: 'Unit', host: 'unit.example' }])
+    expect(aggregated.items).toHaveLength(1)
+    db.close()
   })
 })

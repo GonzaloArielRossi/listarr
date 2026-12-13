@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import path from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import {
   IMDB_PATTERN,
   MAX_TMDB_ID,
@@ -10,14 +10,14 @@ import {
   type TrackerResult,
 } from '../types/media'
 import { CoalescingTTLCache } from './cache'
-import { getServerConfig } from './env'
+import { getDatabase } from './db'
 import { readBoundedBytes, readBoundedJSON } from './security'
-import { readJSONFile, withFileLock, writeJSONAtomic } from './storage'
 
 const PROWLARR_TIMEOUT_MS = 55_000
 const PROWLARR_RESULT_LIMIT = 100
 const PROWLARR_DOWNLOAD_PATH = /^\/(?:api\/v1\/indexer\/)?[0-9]+\/download$/
 const MAX_TORRENT_SIZE = 8 << 20
+const SETTINGS_KEY = 'prowlarr'
 
 export interface ProwlarrSettings {
   url: string
@@ -206,31 +206,28 @@ export type DownloadResolution =
   | { kind: 'redirect'; url: string }
 
 export class ProwlarrService {
-  private loaded = false
-  private settings: ProwlarrSettings = { url: '', api_key: '' }
   private readonly downloads = new Map<string, StoredDownload>()
   private readonly searchCache = new CoalescingTTLCache<TrackerResult[]>(100)
 
   constructor(
-    private readonly filePath: string,
+    private readonly db: DatabaseSync,
     private readonly fetchFn: FetchLike = fetch,
   ) {}
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    const saved = await readJSONFile<Partial<ProwlarrSettings>>(this.filePath, {})
-    this.settings = {
-      url: typeof saved.url === 'string' ? saved.url.trim().replace(/\/+$/, '') : '',
-      api_key: typeof saved.api_key === 'string' ? saved.api_key.trim() : '',
+  snapshot(): ProwlarrSettings {
+    const row = this.db
+      .prepare('SELECT value FROM app_settings WHERE key = ?')
+      .get(SETTINGS_KEY) as { value: string } | undefined
+    if (!row) return { url: '', api_key: '' }
+    try {
+      const parsed = JSON.parse(row.value) as Partial<ProwlarrSettings>
+      return {
+        url: typeof parsed.url === 'string' ? parsed.url.trim().replace(/\/+$/, '') : '',
+        api_key: typeof parsed.api_key === 'string' ? parsed.api_key.trim() : '',
+      }
+    } catch {
+      return { url: '', api_key: '' }
     }
-    this.loaded = true
-  }
-
-  async snapshot(): Promise<ProwlarrSettings> {
-    return withFileLock(this.filePath, async () => {
-      await this.ensureLoaded()
-      return { ...this.settings }
-    })
   }
 
   private async request(
@@ -319,7 +316,7 @@ export class ProwlarrService {
   }
 
   async getPublicSettings(signal?: AbortSignal): Promise<ProwlarrPublicSettings> {
-    const settings = await this.snapshot()
+    const settings = this.snapshot()
     let online = false
     if (settings.api_key && settings.url) {
       try {
@@ -374,7 +371,7 @@ export class ProwlarrService {
 
     const normalizedUrl = parsed.toString().replace(/\/+$/, '')
     let apiKey = (input.api_key || '').trim()
-    const current = await this.snapshot()
+    const current = this.snapshot()
     if (!apiKey && current.url === normalizedUrl) {
       apiKey = current.api_key
     }
@@ -397,13 +394,13 @@ export class ProwlarrService {
       )
     }
 
-    await withFileLock(this.filePath, async () => {
-      await writeJSONAtomic(this.filePath, candidate)
-      this.settings = candidate
-      this.loaded = true
-      this.downloads.clear()
-      this.searchCache.clear()
-    })
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)`,
+      )
+      .run(SETTINGS_KEY, JSON.stringify(candidate), new Date().toISOString())
+    this.downloads.clear()
+    this.searchCache.clear()
 
     return {
       url: candidate.url,
@@ -462,7 +459,8 @@ export class ProwlarrService {
     if (this.downloads.size + pending.size > 2000) {
       this.downloads.clear()
     }
-    if (this.settings.url === settings.url && this.settings.api_key === settings.api_key) {
+    const latest = this.snapshot()
+    if (latest.url === settings.url && latest.api_key === settings.api_key) {
       for (const [key, item] of pending.entries()) {
         this.downloads.set(key, item)
       }
@@ -481,7 +479,7 @@ export class ProwlarrService {
     },
     signal?: AbortSignal,
   ): Promise<TrackerResult[]> {
-    const settings = await this.snapshot()
+    const settings = this.snapshot()
     if (!settings.api_key || !settings.url) {
       throw new ProwlarrError('Connect Prowlarr before searching.', 409)
     }
@@ -513,7 +511,7 @@ export class ProwlarrService {
         ),
       )
 
-      const current = await this.snapshot()
+      const current = this.snapshot()
       if (current.url !== settings.url || current.api_key !== settings.api_key) {
         throw new ProwlarrError('The Prowlarr connection changed. Search again.', 409)
       }
@@ -614,7 +612,7 @@ export class ProwlarrService {
     query: string,
     signal?: AbortSignal,
   ): Promise<TorrentResult[]> {
-    const settings = await this.snapshot()
+    const settings = this.snapshot()
     if (!settings.api_key || !settings.url) {
       throw new ProwlarrError('Connect Prowlarr before searching.', 409)
     }
@@ -631,7 +629,7 @@ export class ProwlarrService {
       signal,
     )
 
-    const current = await this.snapshot()
+    const current = this.snapshot()
     if (current.url !== settings.url || current.api_key !== settings.api_key) {
       throw new ProwlarrError('The Prowlarr connection changed. Search again.', 409)
     }
@@ -660,7 +658,7 @@ export class ProwlarrService {
   }
 
   async resolveDownload(token: string, signal?: AbortSignal): Promise<DownloadResolution> {
-    const settings = await this.snapshot()
+    const settings = this.snapshot()
     const download = this.downloads.get(token)
     if (!download || Date.now() > download.expiresAt || !settings.api_key) {
       throw new ProwlarrError('This torrent link expired. Search again in Listarr.', 404)
@@ -712,12 +710,11 @@ let defaultProwlarr: ProwlarrService | null = null
 
 export function getProwlarrService(): ProwlarrService {
   if (!defaultProwlarr) {
-    const { dataDir } = getServerConfig()
-    defaultProwlarr = new ProwlarrService(path.join(dataDir, 'prowlarr.json'))
+    defaultProwlarr = new ProwlarrService(getDatabase())
   }
   return defaultProwlarr
 }
 
-export function resetProwlarrServiceForTests() {
+export function resetProwlarrServiceForTests(): void {
   defaultProwlarr = null
 }

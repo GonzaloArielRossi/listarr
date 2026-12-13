@@ -28,7 +28,7 @@ import {
   formatCount,
   validImdbId,
 } from '../lib/format'
-import { prowlarrSearchQueryOptions } from '../lib/query-options'
+import { currentUserQueryOptions, prowlarrSearchQueryOptions } from '../lib/query-options'
 import {
   closeProwlarrSearch,
   openProwlarrSettings,
@@ -63,6 +63,8 @@ export function ProwlarrSearchModal() {
 
   const item = useStore(uiStore, (s) => s.prowlarrSearchTitle)
   const open = Boolean(item)
+  const { data: me } = useQuery(currentUserQueryOptions())
+  const isAdmin = me?.role === 'admin'
 
   const [queryInput, setQueryInput] = useState(() => (item ? displayTitle(item) : ''))
   const [activeSearch, setActiveSearch] = useState<ActiveSearchState | null>(() =>
@@ -424,18 +426,20 @@ export function ProwlarrSearchModal() {
               <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{error instanceof Error ? error.message : 'Prowlarr search failed.'}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                const target = item
-                closeProwlarrSearch()
-                openProwlarrSettings(target)
-              }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-black/25 px-2.5 text-xs font-medium text-ink hover:bg-black/40"
-            >
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Connection settings</span>
-            </button>
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = item
+                  closeProwlarrSearch()
+                  openProwlarrSettings(target)
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-black/25 px-2.5 text-xs font-medium text-ink hover:bg-black/40"
+              >
+                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Connection settings</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
 

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="15" fill="#09090b"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2"/>
+  <!-- Minimalist cinema film-frame & L-list mark -->
+  <rect x="11" y="16" width="5" height="6" rx="1.5" fill="#71717a"/>
+  <rect x="11" y="29" width="5" height="6" rx="1.5" fill="#71717a"/>
+  <rect x="11" y="42" width="5" height="6" rx="1.5" fill="#71717a"/>
+  <!-- Crisp white cinema L + play-cutout accent -->
+  <path d="M23 16h9v24h18v8H23V16Z" fill="#fafafa"/>
+  <path d="M39 17.5L51.5 25L39 32.5V17.5Z" fill="#38bdf8"/>
+</svg>

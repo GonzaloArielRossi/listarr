@@ -1,5 +1,5 @@
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useStore } from '@tanstack/react-store'
 import {
   AlertTriangle,
@@ -15,7 +15,11 @@ import { z } from 'zod'
 import { ReleaseCard } from '../components/ReleaseCard'
 import { InfiniteScrollSentinel } from '../components/ui/InfiniteScrollSentinel'
 import { localISODate, monthsAgoISODate } from '../lib/format'
-import { queryKeys, releasesInfiniteQueryOptions } from '../lib/query-options'
+import {
+  currentUserQueryOptions,
+  queryKeys,
+  releasesInfiniteQueryOptions,
+} from '../lib/query-options'
 import {
   type GridColumns,
   hydrateDisplayPreferences,
@@ -35,6 +39,12 @@ const releasesSearchSchema = z.object({
 
 export const Route = createFileRoute('/releases')({
   validateSearch: releasesSearchSchema,
+  beforeLoad: async ({ context, location }) => {
+    const user = await context.queryClient.ensureQueryData(currentUserQueryOptions())
+    if (!user) {
+      throw redirect({ to: '/login', search: { redirect: location.href } })
+    }
+  },
   head: () => ({
     meta: [{ title: 'Releases · Listarr' }],
   }),
@@ -45,6 +55,8 @@ function ReleasesPage() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
+  const { data: me } = useQuery(currentUserQueryOptions())
+  const isAdmin = me?.role === 'admin'
 
   const kindFilter = search.kind
   const trackerFilter = search.tracker ?? ''
@@ -207,14 +219,16 @@ function ReleasesPage() {
             />
             <span>Refresh</span>
           </button>
-          <button
-            type="button"
-            onClick={() => openRssSettings()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Feeds</span>
-          </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={() => openRssSettings()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Feeds</span>
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -355,17 +369,20 @@ function ReleasesPage() {
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">No RSS feeds configured</h2>
           <p className="mt-1 max-w-sm text-sm text-ink-muted">
-            Add your tracker RSS or Atom feeds to monitor new releases and cross-match them against
-            your wishlist.
+            {isAdmin
+              ? 'Add your tracker RSS or Atom feeds to monitor new releases and cross-match them against your wishlist.'
+              : 'Ask an admin to configure tracker RSS feeds to monitor new releases.'}
           </p>
-          <button
-            type="button"
-            onClick={() => openRssSettings()}
-            className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Add an RSS feed</span>
-          </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={() => openRssSettings()}
+              className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Add an RSS feed</span>
+            </button>
+          ) : null}
         </div>
       ) : displayedItems.length === 0 ? (
         <div className="flex min-h-[16rem] flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-surface px-6 py-10 text-center">

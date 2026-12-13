@@ -1,6 +1,19 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { getAuthService, SESSION_COOKIE_NAME } from '../../server/auth'
 import { getProwlarrService, ProwlarrError } from '../../server/prowlarr'
 import { applySecurityHeaders, escapeHtml } from '../../server/security'
+
+function extractCookie(cookieHeader: string | null, name: string): string | undefined {
+  if (!cookieHeader) return undefined
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx === -1) continue
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim())
+    }
+  }
+  return undefined
+}
 
 function renderMagnetHtml(magnetUrl: string): string {
   const safeUrl = escapeHtml(magnetUrl)
@@ -12,12 +25,12 @@ function renderMagnetHtml(magnetUrl: string): string {
   <meta name="color-scheme" content="dark">
   <title>Open torrent · Listarr</title>
   <style>
-    body{margin:0;min-height:100vh;display:grid;place-items:center;background:#08090b;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;padding:1.5rem}
-    main{max-width:28rem;width:100%;padding:2rem;border-radius:1rem;background:#111318;border:1px solid rgba(255,255,255,.1);text-align:center}
+    body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#fafafa;font-family:system-ui,-apple-system,sans-serif;padding:1.5rem}
+    main{max-width:28rem;width:100%;padding:2rem;border-radius:1rem;background:#111114;border:1px solid rgba(255,255,255,.1);text-align:center}
     h1{margin:0 0 .5rem;font-size:1.35rem;letter-spacing:-.02em}
-    p{margin:0 0 1.5rem;color:#9ca3af;font-size:.925rem}
-    a{display:inline-flex;align-items:center;justify-content:center;padding:.75rem 1.25rem;border-radius:.625rem;background:#f5cf72;color:#141006;font-weight:600;text-decoration:none}
-    a:hover{background:#ffe09a}
+    p{margin:0 0 1.5rem;color:#8b8b96;font-size:.925rem}
+    a{display:inline-flex;align-items:center;justify-content:center;padding:.75rem 1.25rem;border-radius:.625rem;background:#ffffff;color:#09090b;font-weight:600;text-decoration:none}
+    a:hover{background:#e4e4e7}
   </style>
 </head>
 <body>
@@ -34,6 +47,13 @@ export const Route = createFileRoute('/api/prowlarr/download/$token')({
   server: {
     handlers: {
       GET: async ({ params, request }) => {
+        const sessionToken = extractCookie(request.headers.get('cookie'), SESSION_COOKIE_NAME)
+        if (!getAuthService().getUserBySessionToken(sessionToken)) {
+          const headers = new Headers({ 'Content-Type': 'text/plain; charset=utf-8' })
+          applySecurityHeaders(headers, true)
+          return new Response('Authentication required.', { status: 401, headers })
+        }
+
         const token = params.token
         if (!token || !/^[A-Za-z0-9_-]{16,128}$/.test(token)) {
           const headers = new Headers({ 'Content-Type': 'text/plain; charset=utf-8' })

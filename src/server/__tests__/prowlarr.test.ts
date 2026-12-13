@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { openDatabase } from '../db'
 import { ProwlarrService, type FetchLike } from '../prowlarr'
 
 describe('ProwlarrService', () => {
@@ -81,8 +82,9 @@ describe('ProwlarrService', () => {
     }
 
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'listarr-prowlarr-'))
-    const filePath = path.join(tmpDir, 'prowlarr.json')
-    const service = new ProwlarrService(filePath, fakeFetch)
+    const dbPath = path.join(tmpDir, 'listarr.db')
+    const db = openDatabase(dbPath)
+    const service = new ProwlarrService(db, fakeFetch)
 
     await expect(service.searchTracker({ kind: 'movie', query: 'Film' })).rejects.toThrow(
       /Connect Prowlarr/,
@@ -96,7 +98,7 @@ describe('ProwlarrService', () => {
       /rejected the API key/i,
     )
 
-    const stat = await fs.stat(filePath)
+    const stat = await fs.stat(dbPath)
     expect(stat.mode & 0o777).toBe(0o600)
 
     const results = await service.searchTracker({
@@ -128,11 +130,26 @@ describe('ProwlarrService', () => {
     // Re-saving settings keeps key when blank and invalidates previous tokens
     await service.saveSettings({ url: base, api_key: '' })
     await expect(service.resolveDownload(token0)).rejects.toThrow(/expired/i)
+    db.close()
+  })
+
+  it('migrates legacy prowlarr.json into SQLite on first open', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'listarr-prowlarr-legacy-'))
+    await fs.writeFile(
+      path.join(tmpDir, 'prowlarr.json'),
+      JSON.stringify({ url: 'http://prowlarr.local:9696/', api_key: 'legacy-key' }),
+      { mode: 0o600 },
+    )
+    const db = openDatabase(path.join(tmpDir, 'listarr.db'), tmpDir)
+    const fakeFetch: FetchLike = async () => Response.json({ appName: 'Prowlarr' })
+    const service = new ProwlarrService(db, fakeFetch)
+    const status = await service.getPublicSettings()
+    expect(status).toEqual({ url: 'http://prowlarr.local:9696', online: true, connected: true })
+    db.close()
   })
 
   it('runs parallel ID + title queries, deduplicates releases, and blocks invalid IDs', async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'listarr-prowlarr-multi-'))
-    const filePath = path.join(tmpDir, 'prowlarr.json')
+    const db = openDatabase(':memory:')
     const seenRequests: Array<[string, string, string]> = []
 
     const fakeFetch: FetchLike = async (input) => {
@@ -173,7 +190,7 @@ describe('ProwlarrService', () => {
       return Response.json([])
     }
 
-    const service = new ProwlarrService(filePath, fakeFetch)
+    const service = new ProwlarrService(db, fakeFetch)
     await service.saveSettings({ url: 'https://prowlarr.test', api_key: 'fixture-key' })
 
     const results = await service.searchTracker({
@@ -198,5 +215,6 @@ describe('ProwlarrService', () => {
       service.searchTracker({ kind: 'tv', query: 'tmdb:nope' }),
     ).rejects.toThrow(/valid IMDb, TMDB, or TVDB ID/i)
     expect(seenRequests).toHaveLength(0)
+    db.close()
   })
 })
