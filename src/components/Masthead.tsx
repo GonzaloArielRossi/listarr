@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { Bookmark, Film, Radio, Rss, Search, Server } from 'lucide-react'
+import { Film, Plus, Rss, Server } from 'lucide-react'
 import { useEffect } from 'react'
 import {
   prowlarrSettingsQueryOptions,
@@ -21,7 +21,6 @@ export function Masthead() {
     enabled: pathname === '/' || pathname === '/releases',
   })
 
-  // Global Cmd/Ctrl + K shortcut to open TMDB quick search
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -35,88 +34,74 @@ export function Masthead() {
 
   const prowlarrOnline = Boolean(prowlarr?.online)
   const prowlarrConnected = Boolean(prowlarr?.connected)
-  const prowlarrLabel = prowlarrConnected ? 'Prowlarr' : 'Connect Prowlarr'
   const prowlarrStatusText = prowlarrOnline
     ? 'Prowlarr online'
     : prowlarrConnected
       ? 'Prowlarr offline'
-      : 'Prowlarr not connected'
+      : 'Connect Prowlarr'
 
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-canvas/85 backdrop-blur-xl">
-      <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-        {/* Brand */}
-        <Link
-          to="/"
-          aria-label="Listarr home"
-          className="group flex items-center gap-2.5 text-ink no-underline"
-        >
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent text-accent-ink shadow-md shadow-accent/15 transition-transform duration-150 group-hover:scale-[1.03]">
-            <Film className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <span className="flex flex-col">
-            <span className="text-lg font-bold tracking-tight leading-none text-ink">
-              Listarr
-            </span>
-            <span className="mt-0.5 text-[11px] font-medium tracking-wide text-ink-muted">
-              Cinema Vault
-            </span>
-          </span>
-        </Link>
-
-        {/* Primary Navigation Tabs */}
-        <nav
-          aria-label="Listarr views"
-          className="order-3 flex w-full items-center justify-center gap-1 rounded-xl border border-white/[0.08] bg-surface p-1 sm:order-2 sm:w-auto"
-        >
+    <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-canvas/85 backdrop-blur-md">
+      <div className="mx-auto flex h-14 w-full max-w-[84rem] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        {/* Left: Brand + Clean Nav */}
+        <div className="flex items-center gap-6">
           <Link
             to="/"
-            aria-current={isWishlist ? 'page' : undefined}
-            className={`inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold no-underline transition-colors duration-150 sm:flex-initial ${
-              isWishlist
-                ? 'bg-surface-elevated text-accent shadow-sm ring-1 ring-white/10'
-                : 'text-ink-muted hover:text-ink'
-            }`}
+            aria-label="Listarr home"
+            className="flex items-center gap-2 text-ink no-underline"
           >
-            <Bookmark className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Wishlist</span>
-            {wishlist ? (
-              <span className="rounded-md bg-white/[0.07] px-1.5 py-0.5 font-mono text-[11px] text-ink-secondary">
-                {wishlist.length}
-              </span>
-            ) : null}
+            <span className="grid h-7 w-7 place-items-center rounded-lg bg-ink text-canvas">
+              <Film className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className="text-[15px] font-semibold tracking-tight text-ink">Listarr</span>
           </Link>
 
-          <Link
-            to="/releases"
-            aria-current={isReleases ? 'page' : undefined}
-            className={`inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold no-underline transition-colors duration-150 sm:flex-initial ${
-              isReleases
-                ? 'bg-surface-elevated text-accent shadow-sm ring-1 ring-white/10'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Radio className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Releases</span>
-            {releases && releases.items.length > 0 ? (
-              <span className="rounded-md bg-white/[0.07] px-1.5 py-0.5 font-mono text-[11px] text-ink-secondary">
-                {releases.items.length}
-              </span>
-            ) : null}
-          </Link>
-        </nav>
+          <nav aria-label="Listarr views" className="flex items-center gap-1">
+            <Link
+              to="/"
+              aria-current={isWishlist ? 'page' : undefined}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm font-medium no-underline transition-colors ${
+                isWishlist
+                  ? 'bg-white/[0.08] text-ink'
+                  : 'text-ink-muted hover:bg-white/[0.04] hover:text-ink'
+              }`}
+            >
+              <span>Wishlist</span>
+              {wishlist ? (
+                <span className="font-mono text-[11px] text-ink-muted">{wishlist.length}</span>
+              ) : null}
+            </Link>
 
-        {/* Actions */}
-        <div className="order-2 flex items-center gap-2 sm:order-3">
+            <Link
+              to="/releases"
+              aria-current={isReleases ? 'page' : undefined}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm font-medium no-underline transition-colors ${
+                isReleases
+                  ? 'bg-white/[0.08] text-ink'
+                  : 'text-ink-muted hover:bg-white/[0.04] hover:text-ink'
+              }`}
+            >
+              <span>Releases</span>
+              {releases && releases.items.length > 0 ? (
+                <span className="font-mono text-[11px] text-ink-muted">
+                  {releases.items.length}
+                </span>
+              ) : null}
+            </Link>
+          </nav>
+        </div>
+
+        {/* Right: Minimal Utility Actions */}
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => openTmdbLookup('')}
-            aria-label="Search TMDB to add a title"
-            className="inline-flex h-10 items-center gap-2 rounded-xl border border-accent/35 bg-accent/12 px-3 text-sm font-semibold text-accent transition-colors duration-150 hover:bg-accent/20"
+            aria-label="Add title from TMDB"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
           >
-            <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden md:inline">Add title</span>
-            <kbd className="hidden rounded border border-accent/25 bg-canvas/70 px-1.5 py-0.5 font-mono text-[10px] text-accent/90 lg:inline">
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Add</span>
+            <kbd className="hidden rounded bg-black/10 px-1 py-0.5 font-mono text-[10px] font-medium text-accent-ink/75 sm:inline">
               ⌘K
             </kbd>
           </button>
@@ -126,30 +111,32 @@ export function Masthead() {
             onClick={() => openProwlarrSettings(null)}
             title={prowlarrStatusText}
             aria-label={`${prowlarrStatusText}. Open Prowlarr settings`}
-            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-surface-elevated px-3 text-sm font-medium text-ink transition-colors duration-150 hover:border-white/20 hover:bg-surface-hover"
+            className="inline-flex h-8 items-center gap-2 rounded-lg border border-white/[0.08] bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-white/[0.16] hover:text-ink"
           >
             <span
               aria-hidden="true"
               className={`h-2 w-2 rounded-full ${
                 prowlarrOnline
-                  ? 'bg-emerald-400 animate-status-pulse'
+                  ? 'bg-emerald-400'
                   : prowlarrConnected
                     ? 'bg-rose-400'
-                    : 'bg-slate-500'
+                    : 'bg-zinc-600'
               }`}
             />
-            <Server className="h-4 w-4 text-ink-muted sm:hidden" aria-hidden="true" />
-            <span className="hidden sm:inline">{prowlarrLabel}</span>
+            <Server className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:inline">
+              {prowlarrConnected ? 'Prowlarr' : 'Connect Prowlarr'}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => openRssSettings()}
             aria-label="Configure RSS feeds"
-            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-surface-elevated px-3 text-sm font-medium text-ink transition-colors duration-150 hover:border-white/20 hover:bg-surface-hover"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-white/[0.16] hover:text-ink"
           >
-            <Rss className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-            <span className="hidden sm:inline">RSS feeds</span>
+            <Rss className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">RSS</span>
           </button>
         </div>
       </div>

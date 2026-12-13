@@ -9,6 +9,7 @@ import {
   type TorrentResult,
   type TrackerResult,
 } from '../types/media'
+import { CoalescingTTLCache } from './cache'
 import { getServerConfig } from './env'
 import { readBoundedBytes, readBoundedJSON } from './security'
 import { readJSONFile, withFileLock, writeJSONAtomic } from './storage'
@@ -39,13 +40,19 @@ interface ProwlarrRelease {
   age?: number | null
   grabs?: number | null
   protocol?: string
-  categories?: Array<{ name?: string }>
+  categories?: Array<{ name?: string } | string | number>
   guid?: string
+  GUID?: string
   indexerId?: number
+  indexerID?: number
   infoUrl?: string
+  infoURL?: string
   commentUrl?: string
+  commentURL?: string
   magnetUrl?: string
+  magnetURL?: string
   downloadUrl?: string
+  downloadURL?: string
 }
 
 export class ProwlarrError extends Error {
@@ -202,6 +209,7 @@ export class ProwlarrService {
   private loaded = false
   private settings: ProwlarrSettings = { url: '', api_key: '' }
   private readonly downloads = new Map<string, StoredDownload>()
+  private readonly searchCache = new CoalescingTTLCache<TrackerResult[]>(100)
 
   constructor(
     private readonly filePath: string,
@@ -212,8 +220,8 @@ export class ProwlarrService {
     if (this.loaded) return
     const saved = await readJSONFile<Partial<ProwlarrSettings>>(this.filePath, {})
     this.settings = {
-      url: typeof saved.url === 'string' ? saved.url : '',
-      api_key: typeof saved.api_key === 'string' ? saved.api_key : '',
+      url: typeof saved.url === 'string' ? saved.url.trim().replace(/\/+$/, '') : '',
+      api_key: typeof saved.api_key === 'string' ? saved.api_key.trim() : '',
     }
     this.loaded = true
   }
@@ -229,29 +237,36 @@ export class ProwlarrService {
     settings: ProwlarrSettings,
     endpointPath: string,
     query: Record<string, string> = {},
-    timeoutMs = PROWLARR_TIMEOUT_MS,
-    signal?: AbortSignal,
+    options: {
+      timeoutMs?: number
+      redirect?: RequestRedirect
+      signal?: AbortSignal
+    } = {},
   ): Promise<Response> {
     const endpoint = new URL(`${settings.url}${endpointPath}`)
     for (const [k, v] of Object.entries(query)) {
       endpoint.searchParams.set(k, v)
     }
 
+    const timeoutMs = options.timeoutMs ?? PROWLARR_TIMEOUT_MS
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     const onAbort = () => controller.abort()
-    signal?.addEventListener('abort', onAbort, { once: true })
+    options.signal?.addEventListener('abort', onAbort, { once: true })
 
     try {
       return await this.fetchFn(endpoint.toString(), {
         method: 'GET',
-        headers: { 'X-Api-Key': settings.api_key },
-        redirect: 'manual',
+        headers: {
+          'X-Api-Key': settings.api_key,
+          Accept: 'application/json',
+        },
+        redirect: options.redirect ?? 'follow',
         signal: controller.signal,
       })
     } finally {
       clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
+      options.signal?.removeEventListener('abort', onAbort)
     }
   }
 
@@ -264,10 +279,18 @@ export class ProwlarrService {
   ): Promise<T> {
     let response: Response
     try {
-      response = await this.request(settings, endpointPath, query, timeoutMs, signal)
-    } catch {
+      response = await this.request(settings, endpointPath, query, {
+        timeoutMs,
+        redirect: 'follow',
+        signal,
+      })
+    } catch (err) {
+      const reason = err instanceof Error ? err.name : 'network_error'
+      console.error(`[prowlarr] request failed (${endpointPath}): ${reason}`)
       throw new ProwlarrError(
-        'Could not reach Prowlarr or read its response. Check its URL and try again.',
+        reason === 'AbortError'
+          ? 'Prowlarr timed out while querying indexers. Try again or narrow the query.'
+          : 'Could not reach Prowlarr. Check its URL and container network.',
         502,
       )
     }
@@ -278,16 +301,18 @@ export class ProwlarrService {
       )
     }
     if (response.status !== 200) {
+      console.error(`[prowlarr] HTTP ${response.status} from ${endpointPath}`)
       throw new ProwlarrError(
-        'Could not reach Prowlarr or read its response. Check its URL and try again.',
+        `Prowlarr returned HTTP ${response.status}. Check its URL and indexer status.`,
         502,
       )
     }
     try {
       return await readBoundedJSON<T>(response, 16 << 20)
     } catch {
+      console.error(`[prowlarr] invalid JSON body from ${endpointPath}`)
       throw new ProwlarrError(
-        'Could not reach Prowlarr or read its response. Check its URL and try again.',
+        'Could not read Prowlarr response. Check its URL and try again.',
         502,
       )
     }
@@ -296,7 +321,7 @@ export class ProwlarrService {
   async getPublicSettings(signal?: AbortSignal): Promise<ProwlarrPublicSettings> {
     const settings = await this.snapshot()
     let online = false
-    if (settings.api_key) {
+    if (settings.api_key && settings.url) {
       try {
         const status = await this.fetchJSON<{ appName?: string }>(
           settings,
@@ -313,7 +338,7 @@ export class ProwlarrService {
     return {
       url: settings.url,
       online,
-      connected: settings.api_key.length > 0,
+      connected: Boolean(settings.api_key && settings.url),
     }
   }
 
@@ -377,6 +402,7 @@ export class ProwlarrService {
       this.settings = candidate
       this.loaded = true
       this.downloads.clear()
+      this.searchCache.clear()
     })
 
     return {
@@ -393,7 +419,11 @@ export class ProwlarrService {
     expiresAt: number,
     pendingDownloads: Map<string, StoredDownload>,
   ): string {
-    for (const raw of [release.magnetUrl, release.downloadUrl]) {
+    const candidates = [
+      release.magnetUrl ?? release.magnetURL,
+      release.downloadUrl ?? release.downloadURL,
+    ]
+    for (const raw of candidates) {
       if (!raw) continue
       let resultUrl = ''
       try {
@@ -452,7 +482,7 @@ export class ProwlarrService {
     signal?: AbortSignal,
   ): Promise<TrackerResult[]> {
     const settings = await this.snapshot()
-    if (!settings.api_key) {
+    if (!settings.api_key || !settings.url) {
       throw new ProwlarrError('Connect Prowlarr before searching.', 409)
     }
     const term = params.query.trim()
@@ -468,98 +498,115 @@ export class ProwlarrService {
       )
     }
 
-    const category = params.kind === 'tv' ? '5000' : '2000'
-    const outcomes = await Promise.allSettled(
-      queries.map((q) =>
-        this.fetchJSON<ProwlarrRelease[]>(
-          settings,
-          '/api/v1/search',
-          { query: q.term, type: q.mode, categories: category },
-          PROWLARR_TIMEOUT_MS,
-          signal,
+    const cacheKey = JSON.stringify({ url: settings.url, kind: params.kind, queries })
+    return this.searchCache.getOrLoad(cacheKey, 30_000, async () => {
+      const category = params.kind === 'tv' ? '5000' : '2000'
+      const outcomes = await Promise.allSettled(
+        queries.map((q) =>
+          this.fetchJSON<ProwlarrRelease[]>(
+            settings,
+            '/api/v1/search',
+            { query: q.term, type: q.mode, categories: category },
+            PROWLARR_TIMEOUT_MS,
+            signal,
+          ),
         ),
-      ),
-    )
+      )
 
-    const current = await this.snapshot()
-    if (current.url !== settings.url || current.api_key !== settings.api_key) {
-      throw new ProwlarrError('The Prowlarr connection changed. Search again.', 409)
-    }
-
-    const results: TrackerResult[] = []
-    const seen = new Map<string, number>()
-    const basePath = new URL(settings.url).pathname
-    const expiresAt = Date.now() + 30 * 60 * 1000
-    const pendingDownloads = new Map<string, StoredDownload>()
-    let failedCount = 0
-    let firstError: unknown = null
-
-    for (const outcome of outcomes) {
-      if (outcome.status === 'rejected') {
-        failedCount += 1
-        if (!firstError) firstError = outcome.reason
-        continue
+      const current = await this.snapshot()
+      if (current.url !== settings.url || current.api_key !== settings.api_key) {
+        throw new ProwlarrError('The Prowlarr connection changed. Search again.', 409)
       }
-      for (const release of outcome.value ?? []) {
-        if (!release.title || (release.protocol !== 'torrent' && release.protocol !== 'usenet')) {
+
+      const results: TrackerResult[] = []
+      const seen = new Map<string, number>()
+      const basePath = new URL(settings.url).pathname
+      const expiresAt = Date.now() + 30 * 60 * 1000
+      const pendingDownloads = new Map<string, StoredDownload>()
+      let failedCount = 0
+      let firstError: unknown = null
+
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') {
+          failedCount += 1
+          if (!firstError) firstError = outcome.reason
           continue
         }
-        let trackerUrl = trackerPageUrl(release.infoUrl, settings.api_key)
-        if (!trackerUrl) {
-          trackerUrl = trackerPageUrl(release.commentUrl, settings.api_key)
-        }
-        const downloadUrl =
-          release.protocol === 'torrent'
-            ? this.registerDownloadUrl(release, settings, basePath, expiresAt, pendingDownloads)
-            : ''
-
-        const dedupeKey = release.guid
-          ? `${release.indexerId ?? 0}|${release.indexer || ''}|${release.protocol}|g:${release.guid}`
-          : `${release.indexerId ?? 0}|${release.indexer || ''}|${release.protocol}|t:${release.title.toLowerCase()}|${release.size ?? 0}`
-
-        const existingIndex = seen.get(dedupeKey)
-        if (existingIndex !== undefined) {
-          if (!results[existingIndex].tracker_url && trackerUrl) {
-            results[existingIndex].tracker_url = trackerUrl
+        const list = Array.isArray(outcome.value) ? outcome.value : []
+        for (const release of list) {
+          const proto = (release.protocol || '').toLowerCase()
+          if (!release.title || (proto !== 'torrent' && proto !== 'usenet')) {
+            continue
           }
-          if (!results[existingIndex].download_url && downloadUrl) {
-            results[existingIndex].download_url = downloadUrl
+          const infoUrl = release.infoUrl ?? release.infoURL
+          const commentUrl = release.commentUrl ?? release.commentURL
+          let trackerUrl = trackerPageUrl(infoUrl, settings.api_key)
+          if (!trackerUrl) {
+            trackerUrl = trackerPageUrl(commentUrl, settings.api_key)
           }
-          continue
-        }
+          const downloadUrl =
+            proto === 'torrent'
+              ? this.registerDownloadUrl(release, settings, basePath, expiresAt, pendingDownloads)
+              : ''
 
-        if (results.length < PROWLARR_RESULT_LIMIT) {
-          seen.set(dedupeKey, results.length)
-          results.push({
-            title: release.title,
-            indexer: release.indexer || '',
-            size: release.size ?? 0,
-            seeders: release.seeders ?? null,
-            leechers: release.leechers ?? null,
-            age: release.age ?? null,
-            grabs: release.grabs ?? null,
-            protocol: release.protocol,
-            tracker_url: trackerUrl,
-            ...(downloadUrl ? { download_url: downloadUrl } : {}),
-            categories: (release.categories ?? [])
-              .filter((c): c is { name: string } => Boolean(c?.name))
-              .map((c) => ({ name: c.name })),
-          })
+          const guid = release.guid ?? release.GUID ?? ''
+          const indexerId = release.indexerId ?? release.indexerID ?? 0
+          const dedupeKey = guid
+            ? `${indexerId}|${release.indexer || ''}|${proto}|g:${guid}`
+            : `${indexerId}|${release.indexer || ''}|${proto}|t:${release.title.toLowerCase()}|${release.size ?? 0}`
+
+          const existingIndex = seen.get(dedupeKey)
+          if (existingIndex !== undefined) {
+            if (!results[existingIndex].tracker_url && trackerUrl) {
+              results[existingIndex].tracker_url = trackerUrl
+            }
+            if (!results[existingIndex].download_url && downloadUrl) {
+              results[existingIndex].download_url = downloadUrl
+            }
+            continue
+          }
+
+          if (results.length < PROWLARR_RESULT_LIMIT) {
+            seen.set(dedupeKey, results.length)
+            const categories = (release.categories ?? [])
+              .map((c) => {
+                if (typeof c === 'string') return { name: c }
+                if (c && typeof c === 'object' && typeof c.name === 'string' && c.name) {
+                  return { name: c.name }
+                }
+                return null
+              })
+              .filter((c): c is { name: string } => c !== null)
+
+            results.push({
+              title: release.title,
+              indexer: release.indexer || '',
+              size: typeof release.size === 'number' ? release.size : 0,
+              seeders: typeof release.seeders === 'number' ? release.seeders : null,
+              leechers: typeof release.leechers === 'number' ? release.leechers : null,
+              age: typeof release.age === 'number' ? release.age : null,
+              grabs: typeof release.grabs === 'number' ? release.grabs : null,
+              protocol: proto,
+              tracker_url: trackerUrl,
+              ...(downloadUrl ? { download_url: downloadUrl } : {}),
+              categories,
+            })
+          }
         }
       }
-    }
 
-    if (results.length === 0 && failedCount > 0) {
-      throw firstError instanceof ProwlarrError
-        ? firstError
-        : new ProwlarrError(
-            'Could not reach Prowlarr or read its response. Check its URL and try again.',
-            502,
-          )
-    }
+      if (results.length === 0 && failedCount > 0) {
+        throw firstError instanceof ProwlarrError
+          ? firstError
+          : new ProwlarrError(
+              'Could not reach Prowlarr or read its response. Check its URL and try again.',
+              502,
+            )
+      }
 
-    this.commitDownloads(settings, pendingDownloads)
-    return results
+      this.commitDownloads(settings, pendingDownloads)
+      return results
+    })
   }
 
   async searchTorrents(
@@ -568,7 +615,7 @@ export class ProwlarrService {
     signal?: AbortSignal,
   ): Promise<TorrentResult[]> {
     const settings = await this.snapshot()
-    if (!settings.api_key) {
+    if (!settings.api_key || !settings.url) {
       throw new ProwlarrError('Connect Prowlarr before searching.', 409)
     }
     const term = query.trim()
@@ -595,14 +642,14 @@ export class ProwlarrService {
     const results: TorrentResult[] = []
 
     for (const release of releases ?? []) {
-      if (release.protocol !== 'torrent' || !release.title) continue
+      if ((release.protocol || '').toLowerCase() !== 'torrent' || !release.title) continue
       const url = this.registerDownloadUrl(release, settings, basePath, expiresAt, pendingDownloads)
       if (!url) continue
       results.push({
         title: release.title,
         indexer: release.indexer || '',
-        size: release.size ?? 0,
-        seeders: release.seeders ?? null,
+        size: typeof release.size === 'number' ? release.size : 0,
+        seeders: typeof release.seeders === 'number' ? release.seeders : null,
         url,
       })
       if (results.length === PROWLARR_RESULT_LIMIT) break
@@ -625,8 +672,7 @@ export class ProwlarrService {
         settings,
         download.path,
         { link: download.link, file: download.file, apikey: settings.api_key },
-        PROWLARR_TIMEOUT_MS,
-        signal,
+        { timeoutMs: PROWLARR_TIMEOUT_MS, redirect: 'manual', signal },
       )
     } catch {
       throw new ProwlarrError('Could not open this torrent through Prowlarr.', 502)
@@ -650,12 +696,11 @@ export class ProwlarrService {
           const target = torrentLink(fullText, settings.api_key)
           if (target) return { kind: 'magnet', url: target }
         }
-        // Basic bencode dictionary check: starts with 'd' (0x64) and ends with 'e' (0x65)
         if (data.byteLength > 2 && data[0] === 0x64 && data[data.byteLength - 1] === 0x65) {
           return { kind: 'torrent', data }
         }
       } catch {
-        // Fall through to generic gateway error
+        // Fall through
       }
     }
 

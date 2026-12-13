@@ -11,6 +11,7 @@ import { useStore } from '@tanstack/react-store'
 import { lazy, Suspense } from 'react'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { Masthead } from '../components/Masthead'
+import { TmdbLogo } from '../components/ui/BrandLogos'
 import { ToastViewport } from '../components/ui/ToastViewport'
 import TanStackQueryDevtools from '../integrations/tanstack-query/devtools'
 import { uiStore } from '../lib/ui-store'
@@ -58,7 +59,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <head>
         <HeadContent />
       </head>
-      <body className="min-h-screen bg-canvas text-ink antialiased selection:bg-accent/30 selection:text-ink">
+      <body className="min-h-screen bg-canvas text-ink antialiased selection:bg-white/20 selection:text-ink">
         {children}
         {import.meta.env.DEV ? (
           <TanStackDevtools
@@ -99,23 +100,23 @@ function RootLayout() {
     <div className="flex min-h-screen flex-col">
       <Masthead />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <main className="mx-auto w-full max-w-[84rem] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <Outlet />
       </main>
 
-      <footer aria-label="Credits" className="border-t border-white/[0.08] bg-canvas/60">
-        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-5 text-xs text-ink-muted sm:px-6 lg:px-8">
+      <footer aria-label="Credits" className="border-t border-white/[0.06] bg-canvas">
+        <div className="mx-auto flex w-full max-w-[84rem] flex-wrap items-center gap-3 px-4 py-5 text-xs text-ink-muted sm:px-6 lg:px-8">
           <a
             href="https://www.themoviedb.org/"
             target="_blank"
             rel="noopener noreferrer"
-            className="shrink-0 opacity-85 transition-opacity hover:opacity-100"
+            aria-label="TMDB"
+            className="shrink-0 opacity-80 transition-opacity hover:opacity-100"
           >
-            <img src="/tmdb.svg" alt="TMDB" width={64} height={16} className="block h-4 w-auto" />
+            <TmdbLogo className="h-3.5 w-auto" />
           </a>
           <p className="m-0">
-            This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming
-            availability provided by{' '}
+            Uses the TMDB API (not endorsed or certified by TMDB). Worldwide streaming data via{' '}
             <a
               href="https://www.justwatch.com/"
               target="_blank"
@@ -139,14 +140,14 @@ function RootLayout() {
 function NotFoundView() {
   return (
     <div className="flex min-h-[50vh] flex-col items-center justify-center text-center">
-      <p className="font-mono text-xs font-semibold uppercase tracking-widest text-accent">404</p>
-      <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink">Page not found</h1>
+      <p className="font-mono text-xs font-medium uppercase tracking-widest text-ink-muted">404</p>
+      <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">Page not found</h1>
       <p className="mt-1.5 text-sm text-ink-muted">
         The page you requested does not exist in Listarr.
       </p>
       <a
         href="/"
-        className="mt-5 inline-flex h-10 items-center rounded-xl bg-accent px-4 text-sm font-semibold text-accent-ink no-underline transition-colors hover:bg-accent-hover"
+        className="mt-5 inline-flex h-9 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink no-underline transition-colors hover:bg-accent-hover"
       >
         Return to Wishlist
       </a>

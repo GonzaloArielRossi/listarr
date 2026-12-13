@@ -17,6 +17,7 @@ FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
 RUN apk add --no-cache ca-certificates su-exec
 COPY --from=build /app/.output ./.output
+RUN chmod -R a+rX /app/.output
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/listarr-entrypoint
 
 ENV NODE_ENV=production \

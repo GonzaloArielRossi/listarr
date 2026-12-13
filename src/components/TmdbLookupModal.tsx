@@ -1,12 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStore } from '@tanstack/react-store'
-import { AlertCircle, Check, ChevronLeft, ChevronRight, Loader2, Plus, Search } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { AlertCircle, Check, Loader2, Plus, Search } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { displayTitle, languageName, releaseYear, titleKey } from '../lib/format'
-import { queryKeys, tmdbSearchQueryOptions, wishlistQueryOptions } from '../lib/query-options'
+import {
+  queryKeys,
+  tmdbSearchInfiniteQueryOptions,
+  wishlistQueryOptions,
+} from '../lib/query-options'
 import { closeTmdbLookup, pushToast, uiStore } from '../lib/ui-store'
 import { addTitleFn } from '../server/functions'
 import type { Title } from '../types/media'
+import { InfiniteScrollSentinel } from './ui/InfiniteScrollSentinel'
 import { Modal } from './ui/Modal'
 import { Poster } from './ui/Poster'
 
@@ -16,7 +21,6 @@ export function TmdbLookupModal() {
 
   const [inputValue, setInputValue] = useState('')
   const [submittedQuery, setSubmittedQuery] = useState('')
-  const [page, setPage] = useState(1)
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set())
   const inputRef = useRef<HTMLInputElement>(null)
   const queryClient = useQueryClient()
@@ -25,18 +29,40 @@ export function TmdbLookupModal() {
     if (open) {
       setInputValue(initialQuery)
       setSubmittedQuery(initialQuery.trim())
-      setPage(1)
       requestAnimationFrame(() => inputRef.current?.focus())
     }
   }, [open, initialQuery])
 
   const { data: saved = [] } = useQuery(wishlistQueryOptions())
-  const savedKeys = new Set(saved.map(titleKey))
+  const savedKeys = useMemo(() => new Set(saved.map(titleKey)), [saved])
 
-  const { data, isLoading, isFetching, error } = useQuery({
-    ...tmdbSearchQueryOptions(submittedQuery, page),
+  const {
+    data,
+    isLoading,
+    isFetching,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    error,
+  } = useInfiniteQuery({
+    ...tmdbSearchInfiniteQueryOptions(submittedQuery),
     enabled: open && submittedQuery.length > 0,
   })
+
+  const results = useMemo(() => {
+    const seen = new Set<string>()
+    const out: Title[] = []
+    for (const page of data?.pages ?? []) {
+      for (const item of page.titles) {
+        const key = titleKey(item)
+        if (!seen.has(key)) {
+          seen.add(key)
+          out.push(item)
+        }
+      }
+    }
+    return out
+  }, [data?.pages])
 
   const addMutation = useMutation({
     mutationFn: (item: Title) =>
@@ -51,6 +77,7 @@ export function TmdbLookupModal() {
         if (prev.some((t) => titleKey(t) === key)) return prev
         return [result.title, ...prev]
       })
+      queryClient.invalidateQueries({ queryKey: ['wishlist', 'pages'] })
       pushToast(`Added ${displayTitle(result.title)} to wishlist.`, 'success')
     },
     onError: (err) => {
@@ -71,7 +98,6 @@ export function TmdbLookupModal() {
     const trimmed = inputValue.trim()
     if (!trimmed) return
     setSubmittedQuery(trimmed)
-    setPage(1)
   }
 
   return (
@@ -79,7 +105,7 @@ export function TmdbLookupModal() {
       open={open}
       onClose={closeTmdbLookup}
       title="Search TMDB"
-      subtitle="Find films or TV shows by title, IMDb ID (tt…), TMDB ID, or title:1917."
+      subtitle="Title, IMDb ID (tt…), TMDB ID, or title:1917."
       size="lg"
     >
       <div className="space-y-4">
@@ -98,18 +124,18 @@ export function TmdbLookupModal() {
               placeholder="e.g. Anatomy of a Fall, tt0133093, or 603"
               maxLength={256}
               autoComplete="off"
-              className="h-11 w-full rounded-xl border border-white/10 bg-canvas pr-3 pl-9 text-sm text-ink placeholder:text-ink-muted focus:border-accent/70 focus:outline-none"
+              className="h-10 w-full rounded-xl border border-white/10 bg-canvas pr-3 pl-9 text-sm text-ink placeholder:text-ink-muted focus:border-white/25 focus:outline-none"
             />
           </label>
           <button
             type="submit"
             disabled={!inputValue.trim() || isFetching}
-            className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-45"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-45"
           >
-            {isFetching ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            {isFetching && !isFetchingNextPage ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Search className="h-4 w-4" aria-hidden="true" />
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             <span>Search</span>
           </button>
@@ -127,106 +153,84 @@ export function TmdbLookupModal() {
 
         {isLoading ? (
           <div className="flex items-center justify-center gap-2 py-10 text-sm text-ink-muted">
-            <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+            <Loader2 className="h-4 w-4 animate-spin text-ink" aria-hidden="true" />
             <span>Searching TMDB…</span>
           </div>
-        ) : data ? (
+        ) : submittedQuery ? (
           <>
-            <p role="status" className="text-xs font-medium text-ink-muted">
-              {data.titles.length > 0
-                ? `${data.titles.length} ${data.titles.length === 1 ? 'result' : 'results'}`
-                : data.total_pages > 1
-                  ? 'No films or TV shows on this page.'
-                  : 'No films or TV shows found.'}
-            </p>
+            {results.length === 0 ? (
+              <p className="py-8 text-center text-sm text-ink-muted">
+                No films or TV shows found for “{submittedQuery}”.
+              </p>
+            ) : (
+              <>
+                <ul className="divide-y divide-white/[0.06]">
+                  {results.map((item) => {
+                    const key = titleKey(item)
+                    const alreadyAdded = savedKeys.has(key)
+                    const isAdding = pendingKeys.has(key)
+                    const title = displayTitle(item)
+                    const meta = [
+                      item.media_type === 'movie' ? 'Film' : 'Series',
+                      releaseYear(item.release_date) || 'TBA',
+                      languageName(item.original_language),
+                    ].join(' · ')
 
-            {data.titles.length > 0 ? (
-              <ul className="divide-y divide-white/[0.06]">
-                {data.titles.map((item) => {
-                  const key = titleKey(item)
-                  const alreadyAdded = savedKeys.has(key)
-                  const isAdding = pendingKeys.has(key)
-                  const title = displayTitle(item)
-                  const meta = [
-                    item.media_type === 'movie' ? 'Film' : 'TV show',
-                    releaseYear(item.release_date) || 'Year unknown',
-                    languageName(item.original_language),
-                  ].join(' · ')
-
-                  return (
-                    <li
-                      key={key}
-                      className="flex items-center gap-3.5 py-2.5 first:pt-0 last:pb-0"
-                    >
-                      <div className="w-11 shrink-0 overflow-hidden rounded-lg border border-white/10">
-                        <Poster path={item.poster_path} size="w92" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-semibold text-ink">{title}</p>
-                        <p className="mt-0.5 truncate text-xs text-ink-muted">{meta}</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={alreadyAdded || isAdding}
-                        onClick={() => addMutation.mutate(item)}
-                        aria-label={`${alreadyAdded ? 'Added' : 'Add'} ${title}`}
-                        className={`inline-flex h-9 min-w-[5.25rem] shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors ${
-                          alreadyAdded
-                            ? 'border-released-border bg-released-bg text-released-ink opacity-90'
-                            : 'border-white/12 bg-surface-elevated text-ink hover:border-accent/50 hover:text-accent'
-                        }`}
+                    return (
+                      <li
+                        key={key}
+                        className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"
                       >
-                        {alreadyAdded ? (
-                          <>
-                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Added</span>
-                          </>
-                        ) : isAdding ? (
-                          <>
+                        <div className="w-10 shrink-0 overflow-hidden rounded-lg border border-white/10">
+                          <Poster path={item.poster_path} size="w92" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-ink">{title}</p>
+                          <p className="mt-0.5 truncate text-xs text-ink-muted">{meta}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={alreadyAdded || isAdding}
+                          onClick={() => addMutation.mutate(item)}
+                          aria-label={`${alreadyAdded ? 'Added' : 'Add'} ${title}`}
+                          className={`inline-flex h-8 min-w-[4.75rem] shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                            alreadyAdded
+                              ? 'border-released-border bg-released-bg text-released-ink'
+                              : 'border-white/10 bg-surface-elevated text-ink hover:border-white/25 hover:bg-surface-hover'
+                          }`}
+                        >
+                          {alreadyAdded ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Added</span>
+                            </>
+                          ) : isAdding ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                            <span>Adding…</span>
-                          </>
-                        ) : (
-                          <>
-                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Add</span>
-                          </>
-                        )}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            ) : null}
+                          ) : (
+                            <>
+                              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Add</span>
+                            </>
+                          )}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
 
-            {data.total_pages > 1 ? (
-              <div className="flex items-center justify-between border-t border-white/[0.08] pt-3">
-                <button
-                  type="button"
-                  disabled={page <= 1 || isFetching}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-white/10 bg-surface-elevated px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-hover disabled:opacity-40"
-                >
-                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                  Previous
-                </button>
-                <span className="font-mono text-xs text-ink-muted">
-                  Page {data.page} of {data.total_pages}
-                </span>
-                <button
-                  type="button"
-                  disabled={page >= data.total_pages || isFetching}
-                  onClick={() => setPage((p) => Math.min(data.total_pages, p + 1))}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-white/10 bg-surface-elevated px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-hover disabled:opacity-40"
-                >
-                  Next
-                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            ) : null}
+                <InfiniteScrollSentinel
+                  hasNextPage={Boolean(hasNextPage)}
+                  isFetchingNextPage={isFetchingNextPage}
+                  fetchNextPage={fetchNextPage}
+                  loadedCount={results.length}
+                  totalCount={results.length}
+                  label="results"
+                />
+              </>
+            )}
           </>
         ) : (
-          <p className="py-6 text-center text-sm text-ink-muted">
+          <p className="py-8 text-center text-sm text-ink-muted">
             Type a film or TV show name, IMDb ID, or TMDB ID above and press Enter.
           </p>
         )}

@@ -219,15 +219,21 @@ describe('LibraryStore and TMDBClient', () => {
       region: 'GB',
       theatrical: true,
       theatrical_region: 'GB',
-      streaming: false,
+      regional_streaming: false,
+      worldwide_streaming: true,
+      worldwide_regions_count: 2,
+      streaming: true,
     })
+    expect(gb.worldwide_providers).toEqual(['Example TV', 'FreeStream'])
 
     const ca = await client.availability('movie', 42, 'CA')
     expect(ca).toMatchObject({
       region: 'CA',
       theatrical: true,
       theatrical_region: 'AR',
-      streaming: false,
+      regional_streaming: false,
+      worldwide_streaming: true,
+      streaming: true,
     })
 
     const upcoming = await client.availability('movie', 43, 'AR')

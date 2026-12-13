@@ -30,6 +30,7 @@ export function RssSettingsModal() {
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.rssSources })
       queryClient.invalidateQueries({ queryKey: queryKeys.releases })
+      queryClient.invalidateQueries({ queryKey: ['rss', 'releases-pages'] })
       pushToast(`Added RSS feed for ${created.name}.`, 'success')
       form.reset()
     },
@@ -43,6 +44,7 @@ export function RssSettingsModal() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.rssSources })
       queryClient.invalidateQueries({ queryKey: queryKeys.releases })
+      queryClient.invalidateQueries({ queryKey: ['rss', 'releases-pages'] })
       pushToast('RSS feed removed.', 'info')
     },
     onError: (err) => {

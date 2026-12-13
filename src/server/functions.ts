@@ -1,6 +1,20 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import { IMDB_PATTERN, mediaKindSchema, tmdbIdSchema } from '../types/media'
+import {
+  displayTitle,
+  languageKey,
+  languageName,
+  matchesWishlist,
+  normalizeText,
+  releaseYear,
+} from '../lib/format'
+import {
+  IMDB_PATTERN,
+  mediaKindSchema,
+  tmdbIdSchema,
+  type ReleasesPageResponse,
+  type WishlistPageResponse,
+} from '../types/media'
 import { getServerConfig } from './env'
 import { getLibraryStore, hasCompleteMetadata } from './library'
 import { getProwlarrService } from './prowlarr'
@@ -12,6 +26,59 @@ import { getTMDBClient } from './tmdb'
 export const getWishlistFn = createServerFn({ method: 'GET' }).handler(async () => {
   return getLibraryStore().snapshot()
 })
+
+export const getWishlistPageFn = createServerFn({ method: 'GET' })
+  .validator(
+    z.object({
+      cursor: z.coerce.number().int().min(0).default(0),
+      limit: z.coerce.number().int().min(1).max(60).default(24),
+      q: z.string().max(256).optional(),
+      kind: mediaKindSchema.optional(),
+      lang: z.string().max(16).optional(),
+      sort: z.enum(['recent', 'title', 'year']).optional().default('recent'),
+    }),
+  )
+  .handler(async ({ data }): Promise<WishlistPageResponse> => {
+    const all = await getLibraryStore().snapshot()
+    const movieCount = all.filter((t) => t.media_type === 'movie').length
+    const tvCount = all.length - movieCount
+
+    const languages = Array.from(new Set(all.map(languageKey))).sort((a, b) =>
+      languageName(a).localeCompare(languageName(b)),
+    )
+
+    const normalized = normalizeText((data.q || '').trim())
+    let filtered = all.filter((item) => {
+      if (data.kind && item.media_type !== data.kind) return false
+      if (data.lang && languageKey(item) !== data.lang) return false
+      if (normalized) {
+        const haystacks = [item.title, item.original_title, String(item.id), item.imdb_id || '']
+        if (!haystacks.some((val) => normalizeText(val).includes(normalized))) return false
+      }
+      return true
+    })
+
+    if (data.sort === 'title') {
+      filtered = [...filtered].sort((a, b) => displayTitle(a).localeCompare(displayTitle(b)))
+    } else if (data.sort === 'year') {
+      filtered = [...filtered].sort((a, b) =>
+        releaseYear(b.release_date).localeCompare(releaseYear(a.release_date)),
+      )
+    }
+
+    const slice = filtered.slice(data.cursor, data.cursor + data.limit)
+    const nextCursor = data.cursor + slice.length < filtered.length ? data.cursor + slice.length : null
+
+    return {
+      items: slice,
+      nextCursor,
+      totalCount: all.length,
+      filteredCount: filtered.length,
+      movieCount,
+      tvCount,
+      languages,
+    }
+  })
 
 export const addTitleFn = createServerFn({ method: 'POST' })
   .validator(
@@ -83,6 +150,33 @@ export const getTitleAvailabilityFn = createServerFn({ method: 'GET' })
     }
     const { tmdbRegion } = getServerConfig()
     return getTMDBClient().availability(data.kind, data.id, tmdbRegion)
+  })
+
+export const getBatchAvailabilityFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      items: z
+        .array(
+          z.object({
+            kind: mediaKindSchema,
+            id: tmdbIdSchema,
+          }),
+        )
+        .min(1)
+        .max(36),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const library = getLibraryStore()
+    const allowed: Array<{ kind: 'movie' | 'tv'; id: number }> = []
+    for (const entry of data.items) {
+      const found = await library.find(entry.kind, entry.id)
+      if (found && !found.trashed) {
+        allowed.push(entry)
+      }
+    }
+    const { tmdbRegion } = getServerConfig()
+    return getTMDBClient().availabilityBatch(allowed, tmdbRegion)
   })
 
 export const getTitleDetailsFn = createServerFn({ method: 'GET' })
@@ -168,7 +262,7 @@ export const saveProwlarrSettingsFn = createServerFn({ method: 'POST' })
     return getProwlarrService().saveSettings(data)
   })
 
-export const searchProwlarrFn = createServerFn({ method: 'GET' })
+export const searchProwlarrFn = createServerFn({ method: 'POST' })
   .validator(
     z.object({
       kind: mediaKindSchema,
@@ -224,6 +318,53 @@ export const getReleasesFn = createServerFn({ method: 'GET' }).handler(async () 
   return getRSSService().getReleases()
 })
 
+export const getReleasesPageFn = createServerFn({ method: 'GET' })
+  .validator(
+    z.object({
+      cursor: z.coerce.number().int().min(0).default(0),
+      limit: z.coerce.number().int().min(1).max(60).default(24),
+      kind: mediaKindSchema.optional(),
+      tracker: z.string().max(100).optional(),
+      wishlistOnly: z.boolean().optional().default(false),
+    }),
+  )
+  .handler(async ({ data }): Promise<ReleasesPageResponse> => {
+    const [feedData, saved] = await Promise.all([
+      getRSSService().getReleases(),
+      getLibraryStore().snapshot(),
+    ])
+
+    const trackers = Array.from(new Set(feedData.sources.map((s) => s.name))).sort((a, b) =>
+      a.localeCompare(b),
+    )
+
+    const enriched = feedData.items.map((item) => ({
+      ...item,
+      onWishlist: saved.some((title) => matchesWishlist(item, title)),
+    }))
+
+    const filtered = enriched.filter((item) => {
+      if (data.kind && item.kind !== data.kind) return false
+      if (data.tracker && item.tracker !== data.tracker) return false
+      if (data.wishlistOnly && !item.onWishlist) return false
+      return true
+    })
+
+    const slice = filtered.slice(data.cursor, data.cursor + data.limit)
+    const nextCursor =
+      data.cursor + slice.length < filtered.length ? data.cursor + slice.length : null
+
+    return {
+      items: slice,
+      nextCursor,
+      totalCount: feedData.items.length,
+      filteredCount: filtered.length,
+      sources: feedData.sources,
+      failed: feedData.failed,
+      trackers,
+    }
+  })
+
 export const getReleasePosterFn = createServerFn({ method: 'GET' })
   .validator(
     z.object({
@@ -237,7 +378,7 @@ export const getReleasePosterFn = createServerFn({ method: 'GET' })
 export const getBatchReleasePostersFn = createServerFn({ method: 'POST' })
   .validator(
     z.object({
-      ids: z.array(z.string().regex(/^[0-9a-f]{32}$/)).min(1).max(18),
+      ids: z.array(z.string().regex(/^[0-9a-f]{32}$/)).min(1).max(24),
     }),
   )
   .handler(async ({ data }) => {

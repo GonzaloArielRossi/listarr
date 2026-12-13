@@ -1,30 +1,22 @@
 # Listarr Design System — Master Specification
 
-**Style:** Dark Mode (OLED) Cinema Editorial (via `ui-ux-pro-max`)  
-**Typography:** Inter Variable (UI & Display) + JetBrains Mono Variable (IMDb/TMDB IDs, file sizes, peers, years) — self-hosted locally via `@fontsource-variable` for zero external font requests and strict CSP.
+**Style:** Minimalist Swiss Editorial Dark (Neutral Zinc chrome so film & TV artwork is the hero)  
+**Typography:** Inter Variable (UI & Display) + JetBrains Mono Variable (years, IDs, sizes, peers) — self-hosted via `@fontsource-variable`.
 
-## Semantic Color Tokens
+## Color Palette
 
-| Role | Token | Value | Notes |
-|---|---|---|---|
-| Canvas | `--color-canvas` | `#08090c` | Deep OLED cinema obsidian |
-| Surface | `--color-surface` | `#111318` | Card & modal base surface |
-| Elevated | `--color-surface-elevated` | `#171a22` | Controls, table headers, popovers |
-| Hover | `--color-surface-hover` | `#1f232e` | Interactive hover surface |
-| Primary Text | `--color-ink` | `#f8fafc` | >= 15:1 contrast on canvas |
-| Secondary Text | `--color-ink-secondary` | `#cbd5e1` | >= 11:1 contrast on canvas |
-| Muted Text | `--color-ink-muted` | `#94a3b8` | >= 6.5:1 contrast on canvas |
-| Primary Accent | `--color-accent` | `#f5cf72` | Warm cinema marquee gold |
-| Accent Hover | `--color-accent-hover` | `#ffe196` | Highlighted CTA hover |
-| Accent Ink | `--color-accent-ink` | `#171204` | High contrast dark ink on gold |
-| Released Badge | `--color-released-bg` / `-ink` | `#0f291e` / `#86efac` | Streaming / active availability |
-| Theatrical Badge | `--color-theatrical-bg` / `-ink` | `#11233e` / `#93c5fd` | Theatrical release |
-| Upcoming Badge | `--color-upcoming-bg` / `-ink` | `#2c220e` / `#fde68a` | Future release |
-| Destructive | `--color-danger-bg` / `-ink` | `#351518` / `#fca5a5` | Delete & error notices |
-
-## Accessibility & UX Standards
-- Zero emojis as structural UI icons — all icons from `lucide-react` + official brand SVGs (`imdb.svg`, `tmdb.svg`, `tvdb.svg`, `filmaffinity.svg`).
-- All interactive elements meet minimum 40–44px tap/click height with visible 2px gold focus rings (`:focus-visible`).
-- Modals use native `<dialog>` with `showModal()`, focus trap, Escape dismiss, and opener focus restoration.
-- All poster and portrait frames reserve explicit aspect ratios (`aspect-[2/3]`, `aspect-[4/5]`) for zero CLS.
-- `prefers-reduced-motion` disables transitions and status pulse animations.
+| Role | Token | Value |
+|---|---|---|
+| Canvas | `--color-canvas` | `#09090b` |
+| Surface | `--color-surface` | `#111114` |
+| Elevated | `--color-surface-elevated` | `#18181c` |
+| Hover | `--color-surface-hover` | `#222228` |
+| Primary Text | `--color-ink` | `#fafafa` |
+| Secondary Text | `--color-ink-secondary` | `#c4c4cc` |
+| Muted Text | `--color-ink-muted` | `#8b8b96` |
+| Primary Action | `--color-accent` / `-ink` | `#ffffff` / `#09090b` |
+| Focus Ring | `--color-focus` | `#38bdf8` |
+| Streaming / Online | `--color-released-*` | `#07261c` / `#6ee7b7` |
+| Theatrical | `--color-theatrical-*` | `#0a2239` / `#7dd3fc` |
+| Upcoming | `--color-upcoming-*` | `#171534` / `#c4b5fd` |
+| Destructive | `--color-danger-*` | `#2a1015` / `#fda4af` |

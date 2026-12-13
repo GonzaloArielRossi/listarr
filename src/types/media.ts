@@ -43,7 +43,16 @@ export interface MovieAvailability {
   theatrical: boolean
   theatrical_region?: string
   upcoming: boolean
+  /** True when streamable in the configured region OR worldwide. */
   streaming: boolean
+  /** True when streamable specifically in the configured TMDB_REGION. */
+  regional_streaming?: boolean
+  /** True when streamable in any country worldwide via TMDB watch providers. */
+  worldwide_streaming?: boolean
+  /** Top streaming services worldwide sorted by number of countries. */
+  worldwide_providers?: string[]
+  /** Number of countries where streaming (flatrate/free/ads) is available. */
+  worldwide_regions_count?: number
 }
 
 export interface NamedCredit {
@@ -157,4 +166,28 @@ export interface RSSTitleMetadata {
   kind?: MediaKind | ''
   poster_path: string
   release_date: string
+}
+
+export interface WishlistPageResponse {
+  items: Title[]
+  nextCursor: number | null
+  totalCount: number
+  filteredCount: number
+  movieCount: number
+  tvCount: number
+  languages: string[]
+}
+
+export interface ReleasesPageItem extends RSSRelease {
+  onWishlist: boolean
+}
+
+export interface ReleasesPageResponse {
+  items: ReleasesPageItem[]
+  nextCursor: number | null
+  totalCount: number
+  filteredCount: number
+  sources: PublicRSSSource[]
+  failed: string[]
+  trackers: string[]
 }

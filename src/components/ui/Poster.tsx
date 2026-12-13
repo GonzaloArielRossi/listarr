@@ -30,15 +30,15 @@ export function Poster({
 
   return (
     <div
-      className={`relative grid aspect-[2/3] w-full place-items-center overflow-hidden bg-gradient-to-br from-[#211d15] via-[#151821] to-[#0f1117] ${className}`}
+      className={`relative grid aspect-[2/3] w-full place-items-center overflow-hidden bg-surface-elevated ${className}`}
     >
-      <Film className="h-6 w-6 text-accent/40" aria-hidden="true" />
+      <Film className="h-5 w-5 text-white/15" aria-hidden="true" />
       {src ? (
         <img
           src={src}
           srcSet={srcSet}
           sizes={
-            srcSet ? '(max-width: 640px) 45vw, (max-width: 1024px) 24vw, 18vw' : undefined
+            srcSet ? '(max-width: 640px) 45vw, (max-width: 1024px) 24vw, 17vw' : undefined
           }
           alt={alt}
           loading={priority ? 'eager' : 'lazy'}

@@ -13,7 +13,7 @@ import {
   type Title,
   type TitlePageDetails,
 } from '../types/media'
-import { CoalescingTTLCache } from './cache'
+import { CoalescingTTLCache, Semaphore } from './cache'
 import { getServerConfig } from './env'
 import { readBoundedJSON } from './security'
 
@@ -124,9 +124,10 @@ function mapUpstreamStatus(status: number): TMDBError {
 }
 
 export class TMDBClient {
-  private readonly availabilityCache = new CoalescingTTLCache<MovieAvailability>(1000)
+  private readonly availabilityCache = new CoalescingTTLCache<MovieAvailability>(2000)
   private readonly fullDetailsCache = new CoalescingTTLCache<TitlePageDetails>(500)
-  private readonly filmAffinityCache = new CoalescingTTLCache<string>(1000)
+  private readonly filmAffinityCache = new CoalescingTTLCache<string>(1500)
+  private readonly batchSemaphore = new Semaphore(8)
   private readonly fetchFn: FetchLike
 
   constructor(
@@ -201,6 +202,10 @@ export class TMDBClient {
     return item
   }
 
+  /**
+   * Checks theatrical dates and worldwide + regional streaming availability via TMDB/JustWatch.
+   * Worldwide streaming aggregates flatrate/free/ads offers across all available regions.
+   */
   async availability(
     kind: MediaKind,
     id: number,
@@ -208,7 +213,7 @@ export class TMDBClient {
     signal?: AbortSignal,
   ): Promise<MovieAvailability> {
     const cacheKey = `${kind}/${id}/${region}`
-    return this.availabilityCache.getOrLoad(cacheKey, 5 * 60 * 1000, async () => {
+    return this.availabilityCache.getOrLoad(cacheKey, 15 * 60 * 1000, async () => {
       interface ReleaseDatesResponse {
         results?: Array<{
           iso_3166_1?: string
@@ -218,16 +223,14 @@ export class TMDBClient {
       interface ProviderItem {
         provider_name?: string
       }
+      interface RegionOffers {
+        link?: string
+        flatrate?: ProviderItem[]
+        free?: ProviderItem[]
+        ads?: ProviderItem[]
+      }
       interface WatchProvidersResponse {
-        results?: Record<
-          string,
-          {
-            link?: string
-            flatrate?: ProviderItem[]
-            free?: ProviderItem[]
-            ads?: ProviderItem[]
-          }
-        >
+        results?: Record<string, RegionOffers>
       }
 
       const base = `/${kind}/${id}`
@@ -243,6 +246,9 @@ export class TMDBClient {
         theatrical: false,
         upcoming: false,
         streaming: false,
+        regional_streaming: false,
+        worldwide_streaming: false,
+        worldwide_regions_count: 0,
       }
 
       if (kind === 'movie' && releaseOutcome.status === 'fulfilled') {
@@ -268,23 +274,74 @@ export class TMDBClient {
       }
 
       if (providerOutcome.status === 'fulfilled') {
-        const offers = providerOutcome.value.results?.[region]
-        if (offers?.link) result.watch_url = offers.link
-        const seen = new Set<string>()
-        const providers: string[] = []
-        const groups = [offers?.flatrate ?? [], offers?.free ?? [], offers?.ads ?? []]
-        let totalOffers = 0
-        for (const group of groups) {
-          totalOffers += group.length
+        const allRegions = providerOutcome.value.results ?? {}
+
+        // 1. Regional offers (for user's preferred region if configured)
+        const regionalOffers = allRegions[region]
+        const regionalSeen = new Set<string>()
+        const regionalProviders: string[] = []
+        let regionalOfferCount = 0
+        for (const group of [
+          regionalOffers?.flatrate ?? [],
+          regionalOffers?.free ?? [],
+          regionalOffers?.ads ?? [],
+        ]) {
+          regionalOfferCount += group.length
           for (const p of group) {
-            if (p.provider_name && !seen.has(p.provider_name)) {
-              seen.add(p.provider_name)
-              providers.push(p.provider_name)
+            if (p.provider_name && !regionalSeen.has(p.provider_name)) {
+              regionalSeen.add(p.provider_name)
+              regionalProviders.push(p.provider_name)
             }
           }
         }
-        if (providers.length > 0) result.providers = providers
-        result.streaming = totalOffers > 0
+        if (regionalProviders.length > 0) result.providers = regionalProviders
+        result.regional_streaming = regionalOfferCount > 0
+
+        // 2. Worldwide streaming aggregation across ALL countries
+        const providerRegionCounts = new Map<string, number>()
+        let streamingRegionCount = 0
+        let fallbackWatchUrl = ''
+
+        for (const [countryCode, offers] of Object.entries(allRegions)) {
+          if (!offers) continue
+          if (!fallbackWatchUrl && offers.link) {
+            fallbackWatchUrl = offers.link
+          }
+          const groups = [offers.flatrate ?? [], offers.free ?? [], offers.ads ?? []]
+          const countryProviders = new Set<string>()
+          let countryOfferTotal = 0
+          for (const group of groups) {
+            countryOfferTotal += group.length
+            for (const p of group) {
+              if (p.provider_name) countryProviders.add(p.provider_name)
+            }
+          }
+          if (countryOfferTotal > 0) {
+            streamingRegionCount += 1
+            for (const name of countryProviders) {
+              providerRegionCounts.set(name, (providerRegionCounts.get(name) ?? 0) + 1)
+            }
+          }
+          if (countryCode === 'US' && offers.link) {
+            fallbackWatchUrl = offers.link
+          }
+        }
+
+        const worldwideProviders = Array.from(providerRegionCounts.entries())
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .slice(0, 12)
+          .map(([name]) => name)
+
+        if (worldwideProviders.length > 0) {
+          result.worldwide_providers = worldwideProviders
+        }
+        result.worldwide_regions_count = streamingRegionCount
+        result.worldwide_streaming = streamingRegionCount > 0
+        result.streaming = result.regional_streaming || result.worldwide_streaming
+        // Keep watch_url available if needed, though UI prefers global JustWatch search
+        if (regionalOffers?.link || fallbackWatchUrl) {
+          result.watch_url = regionalOffers?.link || fallbackWatchUrl
+        }
       }
 
       if (
@@ -296,6 +353,27 @@ export class TMDBClient {
 
       return result
     })
+  }
+
+  async availabilityBatch(
+    items: Array<{ kind: MediaKind; id: number }>,
+    region: string,
+    signal?: AbortSignal,
+  ): Promise<Record<string, MovieAvailability | null>> {
+    const entries = await Promise.all(
+      items.map(async ({ kind, id }) => {
+        const key = `${kind}/${id}`
+        try {
+          const data = await this.batchSemaphore.run(() =>
+            this.availability(kind, id, region, signal),
+          )
+          return [key, data] as const
+        } catch {
+          return [key, null] as const
+        }
+      }),
+    )
+    return Object.fromEntries(entries)
   }
 
   async search(rawQuery: string, page = 1, signal?: AbortSignal): Promise<SearchResult> {
@@ -374,7 +452,7 @@ export class TMDBClient {
 
   async fullDetails(item: Title, signal?: AbortSignal): Promise<TitlePageDetails> {
     const cacheKey = `${item.media_type}/${item.id}`
-    return this.fullDetailsCache.getOrLoad(cacheKey, 10 * 60 * 1000, async () => {
+    return this.fullDetailsCache.getOrLoad(cacheKey, 15 * 60 * 1000, async () => {
       const append =
         item.media_type === 'tv' ? 'external_ids,credits,aggregate_credits' : 'external_ids,credits'
       const remote = await this.requestJSON<RemoteFullTitle>(

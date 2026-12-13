@@ -4,12 +4,10 @@ import {
   createColumnHelper,
   flexRender,
   getCoreRowModel,
-  getFilteredRowModel,
   getSortedRowModel,
   type SortingState,
   useReactTable,
 } from '@tanstack/react-table'
-import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   AlertCircle,
   ArrowDown,
@@ -20,8 +18,9 @@ import {
   Filter,
   Loader2,
   Search,
+  Settings,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   alternateTitle,
   displayTitle,
@@ -30,26 +29,45 @@ import {
   validImdbId,
 } from '../lib/format'
 import { prowlarrSearchQueryOptions } from '../lib/query-options'
-import { closeProwlarrSearch, uiStore } from '../lib/ui-store'
-import type { MediaKind, TrackerResult } from '../types/media'
+import {
+  closeProwlarrSearch,
+  openProwlarrSettings,
+  uiStore,
+} from '../lib/ui-store'
+import type { MediaKind, Title, TrackerResult } from '../types/media'
 import { Modal } from './ui/Modal'
 
 const columnHelper = createColumnHelper<TrackerResult>()
 
+interface ActiveSearchState {
+  kind: MediaKind
+  q: string
+  match?: 'title'
+  imdb?: string
+  tmdb?: string
+  tvdb?: string
+  alternate?: string
+}
+
+function initialSearchFor(item: Title | null): ActiveSearchState | null {
+  if (!item) return null
+  return {
+    kind: item.media_type,
+    q: displayTitle(item),
+    match: 'title',
+  }
+}
+
 export function ProwlarrSearchModal() {
+  'use no memo'
+
   const item = useStore(uiStore, (s) => s.prowlarrSearchTitle)
   const open = Boolean(item)
 
-  const [queryInput, setQueryInput] = useState('')
-  const [activeSearch, setActiveSearch] = useState<{
-    kind: MediaKind
-    q: string
-    match?: 'title'
-    imdb?: string
-    tmdb?: string
-    tvdb?: string
-    alternate?: string
-  } | null>(null)
+  const [queryInput, setQueryInput] = useState(() => (item ? displayTitle(item) : ''))
+  const [activeSearch, setActiveSearch] = useState<ActiveSearchState | null>(() =>
+    initialSearchFor(item),
+  )
 
   const [sorting, setSorting] = useState<SortingState>([{ id: 'seeders', desc: true }])
   const [protocolFilter, setProtocolFilter] = useState<'all' | 'torrent' | 'usenet'>('all')
@@ -69,12 +87,15 @@ export function ProwlarrSearchModal() {
       q: primary,
       match: 'title',
     })
-  }, [item])
+  }, [item?.id, item?.media_type])
 
-  const { data: releases = [], isLoading, isFetching, error } = useQuery({
-    ...prowlarrSearchQueryOptions(
-      activeSearch ?? { kind: 'movie', q: '' },
-    ),
+  const {
+    data: releases = [],
+    isLoading,
+    isFetching,
+    error,
+  } = useQuery({
+    ...prowlarrSearchQueryOptions(activeSearch ?? { kind: 'movie', q: '' }),
     enabled: Boolean(open && activeSearch && activeSearch.q.trim().length > 0),
   })
 
@@ -98,7 +119,7 @@ export function ProwlarrSearchModal() {
         header: 'Proto',
         cell: (info) => (
           <span
-            className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold uppercase ${
+            className={`inline-flex rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
               info.getValue() === 'torrent'
                 ? 'border-released-border bg-released-bg text-released-ink'
                 : 'border-theatrical-border bg-theatrical-bg text-theatrical-ink'
@@ -124,7 +145,7 @@ export function ProwlarrSearchModal() {
         cell: (info) => {
           const row = info.row.original
           return (
-            <div className="min-w-[16rem] max-w-xl break-words">
+            <div className="min-w-[11rem] max-w-md break-words">
               {row.tracker_url ? (
                 <a
                   href={row.tracker_url}
@@ -148,7 +169,7 @@ export function ProwlarrSearchModal() {
                   {Array.from(new Set(row.categories.map((c) => c.name))).map((name) => (
                     <span
                       key={name}
-                      className="rounded border border-white/10 bg-surface-elevated px-1.5 py-0.5 text-[10px] text-ink-muted"
+                      className="rounded border border-white/[0.08] bg-surface-elevated px-1.5 py-0.5 text-[10px] text-ink-muted"
                     >
                       {name}
                     </span>
@@ -194,7 +215,7 @@ export function ProwlarrSearchModal() {
           return (
             <span
               title="Seeders / leechers"
-              className={`inline-flex rounded-md border px-2 py-0.5 font-mono text-xs font-semibold whitespace-nowrap ${
+              className={`inline-flex rounded-md border px-1.5 py-0.5 font-mono text-xs font-medium whitespace-nowrap ${
                 (seeders ?? 0) > 0
                   ? 'border-released-border bg-released-bg text-released-ink'
                   : 'border-white/10 bg-surface-elevated text-ink-muted'
@@ -219,7 +240,7 @@ export function ProwlarrSearchModal() {
               rel={isExternal ? 'noopener noreferrer' : undefined}
               title="Download torrent or open magnet"
               aria-label={`Download ${info.row.original.title}`}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-surface-elevated text-ink-secondary transition-colors hover:border-accent/40 hover:text-accent"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-surface-elevated text-ink-secondary transition-colors hover:border-white/25 hover:text-ink"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
@@ -237,23 +258,7 @@ export function ProwlarrSearchModal() {
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
   })
-
-  const tableScrollRef = useRef<HTMLDivElement>(null)
-  const rows = table.getRowModel().rows
-  const rowVirtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => tableScrollRef.current,
-    estimateSize: () => 58,
-    overscan: 10,
-  })
-  const virtualItems = rowVirtualizer.getVirtualItems()
-  const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0
-  const paddingBottom =
-    virtualItems.length > 0
-      ? rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end
-      : 0
 
   const presets = useMemo(() => {
     if (!item) return []
@@ -303,11 +308,10 @@ export function ProwlarrSearchModal() {
       open={open}
       onClose={closeProwlarrSearch}
       title="Search Prowlarr"
-      subtitle={item ? `${displayTitle(item)} (${item.media_type === 'movie' ? 'Movies' : 'TV'})` : undefined}
+      subtitle={item ? `${displayTitle(item)} · ${item.media_type === 'movie' ? 'Movies' : 'TV'}` : undefined}
       size="xl"
     >
       <div className="space-y-4">
-        {/* Query input */}
         <form
           onSubmit={(event) => {
             event.preventDefault()
@@ -315,7 +319,7 @@ export function ProwlarrSearchModal() {
           }}
           className="flex flex-wrap items-center gap-2"
         >
-          <label className="relative flex-1 min-w-[14rem]">
+          <label className="relative min-w-[14rem] flex-1">
             <Search
               className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
               aria-hidden="true"
@@ -328,24 +332,23 @@ export function ProwlarrSearchModal() {
               maxLength={256}
               autoComplete="off"
               placeholder="Title, tt0133093, tmdb:603, or tvdb:81189"
-              className="h-11 w-full rounded-xl border border-white/10 bg-canvas pr-3 pl-9 text-sm text-ink placeholder:text-ink-muted focus:border-accent/70 focus:outline-none"
+              className="h-10 w-full rounded-xl border border-white/10 bg-canvas pr-3 pl-9 text-sm text-ink placeholder:text-ink-muted focus:border-white/25 focus:outline-none"
             />
           </label>
           <button
             type="submit"
             disabled={!queryInput.trim() || isFetching}
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50"
           >
             {isFetching ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Search className="h-4 w-4" aria-hidden="true" />
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             <span>Search</span>
           </button>
         </form>
 
-        {/* Quick Search Presets */}
         {presets.length > 0 ? (
           <div role="group" aria-label="Quick searches" className="flex flex-wrap gap-1.5">
             {presets.map((preset) => (
@@ -353,7 +356,7 @@ export function ProwlarrSearchModal() {
                 key={`${preset.label}-${preset.query}`}
                 type="button"
                 onClick={() => runSearch(preset.query, preset.titleOnly)}
-                className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border border-white/10 bg-surface-elevated px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-accent"
+                className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-white/[0.08] bg-surface-elevated px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-white/20 hover:text-ink"
               >
                 <span className="text-ink-muted">{preset.label}</span>
                 <span className="truncate font-mono text-ink">{preset.value}</span>
@@ -362,11 +365,10 @@ export function ProwlarrSearchModal() {
           </div>
         ) : null}
 
-        {/* Status + Table Filters */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-y border-white/[0.06] py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-y border-white/[0.06] py-2">
           <p role="status" className="text-xs font-medium text-ink-muted">
             {isLoading || isFetching
-              ? 'Searching indexers via Prowlarr…'
+              ? 'Querying Prowlarr indexers…'
               : releases.length > 0
                 ? `${filteredReleases.length} of ${releases.length} ${releases.length === 1 ? 'result' : 'results'}`
                 : 'No results found.'}
@@ -377,7 +379,7 @@ export function ProwlarrSearchModal() {
               <div
                 role="group"
                 aria-label="Filter by protocol"
-                className="inline-flex rounded-lg border border-white/10 bg-canvas p-0.5 text-xs"
+                className="inline-flex rounded-lg border border-white/[0.08] bg-canvas p-0.5 text-xs"
               >
                 {(['all', 'torrent', 'usenet'] as const).map((proto) => (
                   <button
@@ -387,7 +389,7 @@ export function ProwlarrSearchModal() {
                     onClick={() => setProtocolFilter(proto)}
                     className={`h-7 rounded-md px-2.5 font-medium capitalize transition-colors ${
                       protocolFilter === proto
-                        ? 'bg-surface-elevated text-accent'
+                        ? 'bg-white/[0.1] text-ink'
                         : 'text-ink-muted hover:text-ink'
                     }`}
                   >
@@ -405,38 +407,49 @@ export function ProwlarrSearchModal() {
                   type="search"
                   value={tableFilter}
                   onChange={(e) => setTableFilter(e.target.value)}
-                  placeholder="Filter results (1080p, remux…)"
-                  className="h-8 w-48 rounded-lg border border-white/10 bg-canvas pr-2.5 pl-8 text-xs text-ink placeholder:text-ink-muted focus:border-accent/60 focus:outline-none"
+                  placeholder="Filter (1080p, remux…)"
+                  className="h-8 w-44 rounded-lg border border-white/[0.08] bg-canvas pr-2.5 pl-8 text-xs text-ink placeholder:text-ink-muted focus:border-white/25 focus:outline-none"
                 />
               </label>
             </div>
           ) : null}
         </div>
 
-        {/* Error */}
         {error ? (
           <div
             role="alert"
-            className="flex items-center gap-2 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-sm text-danger-ink"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-sm text-danger-ink"
           >
-            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{error instanceof Error ? error.message : 'Prowlarr search failed.'}</span>
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{error instanceof Error ? error.message : 'Prowlarr search failed.'}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const target = item
+                closeProwlarrSearch()
+                openProwlarrSettings(target)
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-black/25 px-2.5 text-xs font-medium text-ink hover:bg-black/40"
+            >
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Connection settings</span>
+            </button>
           </div>
         ) : null}
 
-        {/* TanStack Table Results */}
         {isLoading || isFetching ? (
           <div className="flex items-center justify-center gap-2 py-12 text-sm text-ink-muted">
-            <Loader2 className="h-5 w-5 animate-spin text-accent" aria-hidden="true" />
+            <Loader2 className="h-4 w-4 animate-spin text-ink" aria-hidden="true" />
             <span>Querying Prowlarr indexers…</span>
           </div>
         ) : filteredReleases.length > 0 ? (
           <div
-            ref={tableScrollRef}
             role="region"
             aria-label="Prowlarr results"
             tabIndex={0}
-            className="max-h-[55vh] overflow-auto rounded-xl border border-white/[0.08] bg-canvas/50"
+            className="max-h-[55vh] overflow-auto rounded-xl border border-white/[0.08] bg-canvas/60"
           >
             <table className="w-full border-collapse text-left text-sm">
               <thead className="sticky top-0 z-10">
@@ -452,19 +465,19 @@ export function ProwlarrSearchModal() {
                         <th
                           key={header.id}
                           scope="col"
-                          className="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-ink-muted"
+                          className="px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted"
                         >
                           {header.isPlaceholder ? null : canSort ? (
                             <button
                               type="button"
                               onClick={header.column.getToggleSortingHandler()}
-                              className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-ink-muted hover:text-ink"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted hover:text-ink"
                             >
                               {flexRender(header.column.columnDef.header, header.getContext())}
                               {sorted === 'asc' ? (
-                                <ArrowUp className="h-3 w-3 text-accent" aria-hidden="true" />
+                                <ArrowUp className="h-3 w-3 text-ink" aria-hidden="true" />
                               ) : sorted === 'desc' ? (
-                                <ArrowDown className="h-3 w-3 text-accent" aria-hidden="true" />
+                                <ArrowDown className="h-3 w-3 text-ink" aria-hidden="true" />
                               ) : (
                                 <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />
                               )}
@@ -479,28 +492,15 @@ export function ProwlarrSearchModal() {
                 ))}
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
-                {paddingTop > 0 ? (
-                  <tr>
-                    <td colSpan={columns.length} style={{ height: `${paddingTop}px` }} />
-                  </tr>
-                ) : null}
-                {(virtualItems.length > 0
-                  ? virtualItems.map((virtualRow) => rows[virtualRow.index])
-                  : rows
-                ).map((row) => (
+                {table.getRowModel().rows.map((row) => (
                   <tr key={row.id} className="transition-colors hover:bg-surface-hover/50">
                     {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id} className="px-3 py-2.5 align-top">
+                      <td key={cell.id} className="px-2.5 py-2 align-top">
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     ))}
                   </tr>
                 ))}
-                {paddingBottom > 0 ? (
-                  <tr>
-                    <td colSpan={columns.length} style={{ height: `${paddingBottom}px` }} />
-                  </tr>
-                ) : null}
               </tbody>
             </table>
           </div>

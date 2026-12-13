@@ -1,26 +1,37 @@
-import { queryOptions } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import {
   getProwlarrSettingsFn,
   getReleasePosterFn,
   getReleasesFn,
+  getReleasesPageFn,
   getTitleAvailabilityFn,
   getTitleDetailsFn,
   getTitleFilmAffinityFn,
   getTitleMetadataFn,
   getWishlistFn,
+  getWishlistPageFn,
   listRssSourcesFn,
   searchProwlarrFn,
   searchTmdbFn,
 } from '../server/functions'
 import type { MediaKind } from '../types/media'
 
+export const WISHLIST_PAGE_SIZE = 24
+export const RELEASES_PAGE_SIZE = 24
+
 export const queryKeys = {
   wishlist: ['wishlist'] as const,
+  wishlistPages: (filters: {
+    q?: string
+    kind?: MediaKind
+    lang?: string
+    sort?: 'recent' | 'title' | 'year'
+  }) => ['wishlist', 'pages', filters] as const,
   titleDetails: (kind: MediaKind, id: number) => ['title', kind, id, 'details'] as const,
   titleAvailability: (kind: MediaKind, id: number) => ['title', kind, id, 'availability'] as const,
   titleMetadata: (kind: MediaKind, id: number) => ['title', kind, id, 'metadata'] as const,
   titleFilmAffinity: (kind: MediaKind, id: number) => ['title', kind, id, 'filmaffinity'] as const,
-  tmdbSearch: (q: string, page: number) => ['tmdb-search', q, page] as const,
+  tmdbSearchInfinite: (q: string) => ['tmdb-search-infinite', q] as const,
   prowlarrSettings: ['prowlarr', 'settings'] as const,
   prowlarrSearch: (params: {
     kind: MediaKind
@@ -33,6 +44,11 @@ export const queryKeys = {
   }) => ['prowlarr', 'search', params] as const,
   rssSources: ['rss', 'sources'] as const,
   releases: ['rss', 'releases'] as const,
+  releasesPages: (filters: {
+    kind?: MediaKind
+    tracker?: string
+    wishlistOnly?: boolean
+  }) => ['rss', 'releases-pages', filters] as const,
   releasePoster: (id: string) => ['rss', 'poster', id] as const,
 }
 
@@ -43,18 +59,42 @@ export const wishlistQueryOptions = () =>
     staleTime: 60_000,
   })
 
+export const wishlistInfiniteQueryOptions = (filters: {
+  q?: string
+  kind?: MediaKind
+  lang?: string
+  sort?: 'recent' | 'title' | 'year'
+}) =>
+  infiniteQueryOptions({
+    queryKey: queryKeys.wishlistPages(filters),
+    queryFn: ({ pageParam }) =>
+      getWishlistPageFn({
+        data: {
+          cursor: pageParam,
+          limit: WISHLIST_PAGE_SIZE,
+          q: filters.q || undefined,
+          kind: filters.kind,
+          lang: filters.lang || undefined,
+          sort: filters.sort ?? 'recent',
+        },
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    staleTime: 60_000,
+  })
+
 export const titleDetailsQueryOptions = (kind: MediaKind, id: number) =>
   queryOptions({
     queryKey: queryKeys.titleDetails(kind, id),
     queryFn: () => getTitleDetailsFn({ data: { kind, id } }),
-    staleTime: 5 * 60_000,
+    staleTime: 10 * 60_000,
   })
 
 export const titleAvailabilityQueryOptions = (kind: MediaKind, id: number) =>
   queryOptions({
     queryKey: queryKeys.titleAvailability(kind, id),
     queryFn: () => getTitleAvailabilityFn({ data: { kind, id } }),
-    staleTime: 5 * 60_000,
+    staleTime: 15 * 60_000,
     retry: 1,
   })
 
@@ -74,11 +114,14 @@ export const titleFilmAffinityQueryOptions = (kind: MediaKind, id: number) =>
     retry: 0,
   })
 
-export const tmdbSearchQueryOptions = (q: string, page: number) =>
-  queryOptions({
-    queryKey: queryKeys.tmdbSearch(q, page),
-    queryFn: () => searchTmdbFn({ data: { q, page } }),
-    staleTime: 2 * 60_000,
+export const tmdbSearchInfiniteQueryOptions = (q: string) =>
+  infiniteQueryOptions({
+    queryKey: queryKeys.tmdbSearchInfinite(q),
+    queryFn: ({ pageParam }) => searchTmdbFn({ data: { q, page: pageParam } }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
+    staleTime: 5 * 60_000,
     enabled: q.trim().length > 0,
   })
 
@@ -119,6 +162,30 @@ export const releasesQueryOptions = () =>
   queryOptions({
     queryKey: queryKeys.releases,
     queryFn: () => getReleasesFn(),
+    staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
+    refetchIntervalInBackground: false,
+  })
+
+export const releasesInfiniteQueryOptions = (filters: {
+  kind?: MediaKind
+  tracker?: string
+  wishlistOnly?: boolean
+}) =>
+  infiniteQueryOptions({
+    queryKey: queryKeys.releasesPages(filters),
+    queryFn: ({ pageParam }) =>
+      getReleasesPageFn({
+        data: {
+          cursor: pageParam,
+          limit: RELEASES_PAGE_SIZE,
+          kind: filters.kind,
+          tracker: filters.tracker || undefined,
+          wishlistOnly: filters.wishlistOnly ?? false,
+        },
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
     refetchIntervalInBackground: false,
