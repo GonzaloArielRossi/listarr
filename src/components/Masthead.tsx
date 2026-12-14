@@ -13,6 +13,7 @@ import { useEffect } from 'react'
 import {
   currentUserQueryOptions,
   prowlarrSettingsQueryOptions,
+  queryKeys,
   releasesQueryOptions,
   wishlistQueryOptions,
 } from '../lib/query-options'
@@ -24,6 +25,8 @@ import {
   openUsersModal,
 } from '../lib/ui-store'
 import { logoutFn } from '../server/functions'
+import type { WishlistPageResponse } from '../types/media'
+import { ListarrMark } from './ui/AppLoader'
 
 export function Masthead() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
@@ -39,6 +42,12 @@ export function Masthead() {
     ...wishlistQueryOptions(),
     enabled: Boolean(me),
   })
+  // Read SSR-prefetched wishlist count immediately to avoid badge pop-in on first render
+  const ssrWishlistPages = queryClient.getQueryData<{ pages: WishlistPageResponse[] }>(
+    queryKeys.wishlistPages({}),
+  )
+  const wishlistCount = wishlist?.length ?? ssrWishlistPages?.pages?.[0]?.totalCount
+
   const { data: prowlarr } = useQuery({
     ...prowlarrSettingsQueryOptions(),
     enabled: Boolean(me),
@@ -101,25 +110,7 @@ export function Masthead() {
             aria-label="Listarr home"
             className="flex items-center gap-2 text-ink no-underline"
           >
-            <svg viewBox="0 0 64 64" aria-hidden="true" className="h-7 w-7 shrink-0">
-              <rect width="64" height="64" rx="15" fill="#18181c" />
-              <rect
-                x="1.5"
-                y="1.5"
-                width="61"
-                height="61"
-                rx="13.5"
-                fill="none"
-                stroke="#ffffff"
-                strokeOpacity="0.14"
-                strokeWidth="2"
-              />
-              <rect x="11" y="16" width="5" height="6" rx="1.5" fill="#71717a" />
-              <rect x="11" y="29" width="5" height="6" rx="1.5" fill="#71717a" />
-              <rect x="11" y="42" width="5" height="6" rx="1.5" fill="#71717a" />
-              <path d="M23 16h9v24h18v8H23V16Z" fill="#fafafa" />
-              <path d="M39 17.5L51.5 25L39 32.5V17.5Z" fill="#38bdf8" />
-            </svg>
+            <ListarrMark size={28} className="h-7 w-7 shrink-0" />
             <span className="text-[15px] font-semibold tracking-tight text-ink">Listarr</span>
           </Link>
 
@@ -134,8 +125,10 @@ export function Masthead() {
               }`}
             >
               <span>Wishlist</span>
-              {wishlist ? (
-                <span className="font-mono text-[11px] text-ink-muted">{wishlist.length}</span>
+              {wishlistCount !== undefined ? (
+                <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+                  {wishlistCount}
+                </span>
               ) : null}
             </Link>
 
@@ -150,7 +143,7 @@ export function Masthead() {
             >
               <span>Releases</span>
               {releases && releases.items.length > 0 ? (
-                <span className="font-mono text-[11px] text-ink-muted">
+                <span className="font-mono text-[11px] tabular-nums text-ink-muted">
                   {releases.items.length}
                 </span>
               ) : null}
@@ -193,9 +186,7 @@ export function Masthead() {
                   }`}
                 />
                 <Server className="h-3.5 w-3.5 lg:hidden" aria-hidden="true" />
-                <span className="hidden lg:inline">
-                  {prowlarrConnected ? 'Prowlarr' : 'Connect Prowlarr'}
-                </span>
+                <span className="hidden lg:inline">Prowlarr</span>
               </button>
 
               <button

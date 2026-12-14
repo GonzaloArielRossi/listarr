@@ -55,7 +55,7 @@ export function ReleaseCard({ item, onWishlist, priority = false }: ReleaseCardP
         >
           {item.title}
         </h3>
-        <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-ink-muted">
+        <div className="flex h-5 items-center justify-between gap-2 font-mono text-[11px] text-ink-muted">
           <span>{year || '—'}</span>
           <span title={item.tracker} className="inline-flex items-center gap-1 truncate">
             <span className="truncate">{item.tracker}</span>

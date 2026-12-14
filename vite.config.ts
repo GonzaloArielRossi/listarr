@@ -12,7 +12,13 @@ export default defineConfig({
     devtools(),
     nitro({ rollupConfig: { external: [/^@sentry\//, 'node:sqlite'] } }),
     tailwindcss(),
-    tanstackStart(),
+    tanstackStart({
+      server: {
+        build: {
+          inlineCss: true,
+        },
+      },
+    }),
     viteReact(),
     babel({ presets: [reactCompilerPreset()] }),
   ],

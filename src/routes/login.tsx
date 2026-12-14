@@ -4,6 +4,7 @@ import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { AlertCircle, Loader2, LogIn } from 'lucide-react'
 import { useState } from 'react'
 import { z } from 'zod'
+import { ListarrMark } from '../components/ui/AppLoader'
 import { currentUserQueryOptions, queryKeys } from '../lib/query-options'
 import { loginFn } from '../server/functions'
 
@@ -70,25 +71,7 @@ function LoginPage() {
       <div className="w-full max-w-sm space-y-6">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
-          <svg viewBox="0 0 64 64" aria-hidden="true" className="h-12 w-12">
-            <rect width="64" height="64" rx="15" fill="#18181c" />
-            <rect
-              x="1.5"
-              y="1.5"
-              width="61"
-              height="61"
-              rx="13.5"
-              fill="none"
-              stroke="#ffffff"
-              strokeOpacity="0.14"
-              strokeWidth="2"
-            />
-            <rect x="11" y="16" width="5" height="6" rx="1.5" fill="#71717a" />
-            <rect x="11" y="29" width="5" height="6" rx="1.5" fill="#71717a" />
-            <rect x="11" y="42" width="5" height="6" rx="1.5" fill="#71717a" />
-            <path d="M23 16h9v24h18v8H23V16Z" fill="#fafafa" />
-            <path d="M39 17.5L51.5 25L39 32.5V17.5Z" fill="#38bdf8" />
-          </svg>
+          <ListarrMark size={48} className="h-12 w-12" />
           <h1 className="mt-4 text-xl font-semibold tracking-tight text-ink">Sign in to Listarr</h1>
           <p className="mt-1 text-xs text-ink-muted">
             Personal cinema wishlist, Prowlarr search, and RSS monitor.

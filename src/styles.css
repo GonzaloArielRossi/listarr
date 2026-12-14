@@ -105,9 +105,28 @@ dialog.listarr-dialog[open] {
   }
 }
 
+@keyframes progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+
+.listarr-progress-bar {
+  animation: progress-indeterminate 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   dialog.listarr-dialog[open] {
     animation: none !important;
+  }
+
+  .listarr-progress-bar {
+    animation: none !important;
+    width: 100%;
+    opacity: 0.6;
   }
 
   *,
@@ -143,6 +162,26 @@ dialog.listarr-dialog[open] {
 }
 
 .poster-grid[data-columns="6"] {
+  --cols: 6;
+}
+
+/* Pre-paint column preference sync (prevents 6-col -> 4/5-col hydration jump) */
+html[data-wl-cols="4"] .poster-grid[data-grid="wishlist"] {
+  --cols: 4;
+}
+html[data-wl-cols="5"] .poster-grid[data-grid="wishlist"] {
+  --cols: 5;
+}
+html[data-wl-cols="6"] .poster-grid[data-grid="wishlist"] {
+  --cols: 6;
+}
+html[data-rel-cols="4"] .poster-grid[data-grid="releases"] {
+  --cols: 4;
+}
+html[data-rel-cols="5"] .poster-grid[data-grid="releases"] {
+  --cols: 5;
+}
+html[data-rel-cols="6"] .poster-grid[data-grid="releases"] {
   --cols: 6;
 }
 

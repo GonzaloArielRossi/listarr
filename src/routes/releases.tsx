@@ -10,9 +10,10 @@ import {
   RefreshCw,
   Rss,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { ReleaseCard } from '../components/ReleaseCard'
+import { PosterGridSkeleton } from '../components/ui/AppLoader'
 import { InfiniteScrollSentinel } from '../components/ui/InfiniteScrollSentinel'
 import { localISODate, monthsAgoISODate } from '../lib/format'
 import {
@@ -29,6 +30,8 @@ import {
 } from '../lib/ui-store'
 import { getBatchReleasePostersFn } from '../server/functions'
 import type { RSSTitleMetadata } from '../types/media'
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 const releasesSearchSchema = z.object({
   kind: z.enum(['movie', 'tv']).optional().catch(undefined),
@@ -84,7 +87,7 @@ function ReleasesPage() {
   const [checkingDates, setCheckingDates] = useState(false)
   const [metaVersion, setMetaVersion] = useState(0)
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     hydrateDisplayPreferences()
   }, [])
 
@@ -353,15 +356,7 @@ function ReleasesPage() {
 
       {/* Content */}
       {isLoading ? (
-        <ul className="poster-grid" data-columns={columns} aria-busy="true">
-          {Array.from({ length: 12 }).map((_, i) => (
-            <li key={i} className="space-y-2.5">
-              <div className="aspect-[2/3] animate-pulse rounded-xl bg-surface-elevated" />
-              <div className="h-3.5 w-4/5 animate-pulse rounded bg-surface-elevated" />
-              <div className="h-3 w-1/2 animate-pulse rounded bg-surface-elevated" />
-            </li>
-          ))}
-        </ul>
+        <PosterGridSkeleton columns={columns} gridKind="releases" count={12} />
       ) : sources.length === 0 ? (
         <div className="flex min-h-[20rem] flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-surface px-6 py-12 text-center">
           <div className="mb-4 grid h-12 w-12 place-items-center rounded-xl border border-white/10 bg-surface-elevated text-ink-secondary">
@@ -393,7 +388,7 @@ function ReleasesPage() {
         </div>
       ) : (
         <>
-          <ul className="poster-grid" data-columns={columns}>
+          <ul className="poster-grid" data-grid="releases" data-columns={columns}>
             {displayedItems.map((item, idx) => (
               <ReleaseCard
                 key={item.id}

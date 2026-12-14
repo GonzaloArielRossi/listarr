@@ -125,7 +125,7 @@ export function WishlistCard({ item, inFeed, priority = false }: WishlistCardPro
         >
           {name}
         </h3>
-        <div className="flex items-center justify-between gap-2 text-xs text-ink-muted">
+        <div className="flex h-5 items-center justify-between gap-2 text-xs text-ink-muted">
           <span className="truncate font-mono text-[11px]">{metaBits.join(' · ')}</span>
           <StatusPill label={statusLabel} tone={statusTone} title={statusTitle} />
         </div>

@@ -2,8 +2,9 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useStore } from '@tanstack/react-store'
 import { Film, LayoutGrid, List, Plus, RotateCcw, Search } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
+import { PosterGridSkeleton } from '../components/ui/AppLoader'
 import { InfiniteScrollSentinel } from '../components/ui/InfiniteScrollSentinel'
 import { WishlistCard } from '../components/WishlistCard'
 import { languageName, matchesWishlist, titleKey } from '../lib/format'
@@ -21,6 +22,8 @@ import {
   uiStore,
 } from '../lib/ui-store'
 import { getBatchAvailabilityFn } from '../server/functions'
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 const WishlistTable = lazy(() =>
   import('../components/WishlistTable').then((m) => ({ default: m.WishlistTable })),
@@ -98,7 +101,7 @@ function WishlistPage() {
   const columns = useStore(uiStore, (s) => s.wishlistColumns)
   const viewMode = useStore(uiStore, (s) => s.wishlistViewMode)
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     hydrateDisplayPreferences()
   }, [])
 
@@ -407,15 +410,7 @@ function WishlistPage() {
 
       {/* Results */}
       {isLoading ? (
-        <ul className="poster-grid" data-columns={columns} aria-busy="true">
-          {Array.from({ length: 12 }).map((_, i) => (
-            <li key={i} className="space-y-2.5">
-              <div className="aspect-[2/3] animate-pulse rounded-xl bg-surface-elevated" />
-              <div className="h-3.5 w-3/4 animate-pulse rounded bg-surface-elevated" />
-              <div className="h-3 w-1/2 animate-pulse rounded bg-surface-elevated" />
-            </li>
-          ))}
-        </ul>
+        <PosterGridSkeleton columns={columns} gridKind="wishlist" count={12} />
       ) : items.length === 0 ? (
         <div className="flex min-h-[20rem] flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-surface px-6 py-12 text-center">
           <div className="mb-4 grid h-12 w-12 place-items-center rounded-xl border border-white/10 bg-surface-elevated text-ink-secondary">
@@ -465,7 +460,7 @@ function WishlistPage() {
               <WishlistTable items={items} inFeedKeys={inFeedKeys} />
             </Suspense>
           ) : (
-            <ul className="poster-grid" data-columns={columns}>
+            <ul className="poster-grid" data-grid="wishlist" data-columns={columns}>
               {items.map((item, index) => (
                 <WishlistCard
                   key={titleKey(item)}

@@ -12,11 +12,12 @@ import { useStore } from '@tanstack/react-store'
 import { lazy, Suspense } from 'react'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { Masthead } from '../components/Masthead'
+import { NavigationProgress } from '../components/ui/AppLoader'
 import { TmdbLogo } from '../components/ui/BrandLogos'
 import { ToastViewport } from '../components/ui/ToastViewport'
 import TanStackQueryDevtools from '../integrations/tanstack-query/devtools'
 import { uiStore } from '../lib/ui-store'
-import appCss from '../styles.css?url'
+import '../styles.css'
 
 const TmdbLookupModal = lazy(() =>
   import('../components/TmdbLookupModal').then((m) => ({ default: m.TmdbLookupModal })),
@@ -60,7 +61,6 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
       { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png' },
       { rel: 'manifest', href: '/site.webmanifest' },
-      { rel: 'stylesheet', href: appCss },
     ],
   }),
   shellComponent: RootDocument,
@@ -68,10 +68,18 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundView,
 })
 
+const CRITICAL_BASE_CSS =
+  'html,body{background-color:#09090b;color:#fafafa;margin:0;color-scheme:dark}svg{max-width:100%}'
+
+const PRE_PAINT_PREFS_SCRIPT =
+  'try{var d=JSON.parse(localStorage.getItem("listarr.display")||"{}");if(d.columns==="4"||d.columns==="5"||d.columns==="6"){document.documentElement.dataset.wlCols=d.columns}var r=localStorage.getItem("listarr.releaseColumns");if(r==="4"||r==="5"||r==="6"){document.documentElement.dataset.relCols=r}}catch(e){}'
+
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
+        <style dangerouslySetInnerHTML={{ __html: CRITICAL_BASE_CSS }} />
+        <script dangerouslySetInnerHTML={{ __html: PRE_PAINT_PREFS_SCRIPT }} />
         <HeadContent />
       </head>
       <body className="min-h-screen bg-canvas text-ink antialiased selection:bg-white/20 selection:text-ink">
@@ -119,6 +127,7 @@ function RootLayout() {
   if (pathname === '/login') {
     return (
       <>
+        <NavigationProgress />
         <Outlet />
         <ToastViewport />
       </>
@@ -127,6 +136,7 @@ function RootLayout() {
 
   return (
     <div className="flex min-h-screen flex-col">
+      <NavigationProgress />
       <Masthead />
 
       <main className="mx-auto w-full max-w-[84rem] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">

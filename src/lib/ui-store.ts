@@ -71,6 +71,12 @@ export function hydrateDisplayPreferences() {
   if (hydrated || typeof window === 'undefined') return
   hydrated = true
   const prefs = readStoredPrefs()
+  if (prefs.wishlistColumns) {
+    document.documentElement.dataset.wlCols = String(prefs.wishlistColumns)
+  }
+  if (prefs.releaseColumns) {
+    document.documentElement.dataset.relCols = String(prefs.releaseColumns)
+  }
   uiStore.setState((prev) => ({ ...prev, ...prefs }))
 }
 
@@ -81,6 +87,7 @@ export function setWishlistDisplay(patch: {
   uiStore.setState((prev) => {
     const next = { ...prev, ...patch }
     if (typeof window !== 'undefined') {
+      document.documentElement.dataset.wlCols = String(next.wishlistColumns)
       try {
         window.localStorage.setItem(
           'listarr.display',
@@ -100,6 +107,7 @@ export function setWishlistDisplay(patch: {
 export function setReleaseColumns(columns: GridColumns) {
   uiStore.setState((prev) => ({ ...prev, releaseColumns: columns }))
   if (typeof window !== 'undefined') {
+    document.documentElement.dataset.relCols = String(columns)
     try {
       window.localStorage.setItem('listarr.releaseColumns', String(columns))
     } catch {

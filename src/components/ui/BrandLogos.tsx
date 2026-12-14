@@ -3,6 +3,8 @@ import { useId } from 'react'
 export function ImdbLogo({ className = 'h-5 w-auto' }: { className?: string }) {
   return (
     <svg
+      width={40}
+      height={20}
       viewBox="0 0 256 128"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
@@ -23,6 +25,8 @@ export function TmdbLogo({ className = 'h-3.5 w-auto' }: { className?: string })
   const gradId = useId()
   return (
     <svg
+      width={108}
+      height={14}
       viewBox="0 0 273.42 35.52"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
@@ -52,6 +56,8 @@ export function TmdbLogo({ className = 'h-3.5 w-auto' }: { className?: string })
 export function TvdbLogo({ className = 'h-5 w-auto' }: { className?: string }) {
   return (
     <svg
+      width={37}
+      height={20}
       viewBox="0 0 100 54"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
@@ -69,6 +75,8 @@ export function TvdbLogo({ className = 'h-5 w-auto' }: { className?: string }) {
 export function FilmAffinityLogo({ className = 'h-5 w-5' }: { className?: string }) {
   return (
     <svg
+      width={20}
+      height={20}
       viewBox="0 0 825 828"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
@@ -98,6 +106,8 @@ export function FilmAffinityLogo({ className = 'h-5 w-5' }: { className?: string
 export function JustWatchLogo({ className = 'h-4 w-4' }: { className?: string }) {
   return (
     <svg
+      width={16}
+      height={16}
       viewBox="0 0 24 24"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"

@@ -17,7 +17,8 @@ export function Poster({
   priority = false,
   className = '',
 }: PosterProps) {
-  const [failed, setFailed] = useState(false)
+  const [failedPath, setFailedPath] = useState<string | null>(null)
+  const failed = Boolean(path && failedPath === path)
   const src = failed ? null : tmdbImageUrl(path, size)
   const src185 = tmdbImageUrl(path, 'w185')
   const src342 = tmdbImageUrl(path, 'w342')
@@ -40,11 +41,13 @@ export function Poster({
           sizes={
             srcSet ? '(max-width: 640px) 45vw, (max-width: 1024px) 24vw, 17vw' : undefined
           }
+          width={342}
+          height={513}
           alt={alt}
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"
           fetchPriority={priority ? 'high' : 'auto'}
-          onError={() => setFailed(true)}
+          onError={() => setFailedPath(path ?? null)}
           className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
         />
       ) : null}
